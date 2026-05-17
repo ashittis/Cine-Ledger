@@ -1,0 +1,31 @@
+import uuid
+from enum import Enum as PyEnum
+from datetime import datetime
+from sqlalchemy import String, Text, Boolean, DateTime, Enum, ForeignKey
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+from app.database import Base
+
+
+class NotificationType(str, PyEnum):
+    ENTRY_SUBMITTED = "entry_submitted"
+    ENTRY_APPROVED = "entry_approved"
+    ENTRY_FLAGGED = "entry_flagged"
+    ENTRY_PAYMENT_RELEASED = "entry_payment_released"
+    USER_INVITED = "user_invited"
+
+
+class Notification(Base):
+    __tablename__ = "notifications"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
+    recipient_id: Mapped[str] = mapped_column(String, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    actor_id: Mapped[str | None] = mapped_column(String, ForeignKey("users.id"), nullable=True)
+    type: Mapped[NotificationType] = mapped_column(Enum(NotificationType), nullable=False)
+    entry_id: Mapped[str | None] = mapped_column(String, ForeignKey("entries.id", ondelete="SET NULL"), nullable=True)
+    message: Mapped[str] = mapped_column(Text, nullable=False)
+    is_read: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
+
+    recipient: Mapped["User"] = relationship("User", foreign_keys=[recipient_id], back_populates="notifications_received")
+    actor: Mapped["User | None"] = relationship("User", foreign_keys=[actor_id], back_populates="notifications_sent")
+    entry: Mapped["Entry | None"] = relationship("Entry", back_populates="notifications")
