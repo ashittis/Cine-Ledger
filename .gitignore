@@ -1,0 +1,38 @@
+# Python
+backend/venv/
+backend/__pycache__/
+backend/**/__pycache__/
+**/__pycache__/
+**/*.pyc
+**/*.pyo
+backend/.env
+backend/uploads/
+backend/*.egg-info/
+backend/dist/
+backend/build/
+backend/delete_users.py
+
+# Node
+frontend/node_modules/
+frontend/dist/
+frontend/.env
+frontend/.env.local
+
+# OS
+.DS_Store
+Thumbs.db
+*.log
+
+# IDE
+.vscode/
+.idea/
+*.swp
+
+frontend/.next/
+frontend/out/
+
+frontend/.next/
+frontend/out/
+
+frontend/.next/
+frontend/out/
