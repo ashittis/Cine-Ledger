@@ -19,6 +19,12 @@ export const viewport: Viewport = {
   themeColor: "#FAFAFA",
 };
 
+// Cine Ledger is an authenticated, fully client-rendered SPA — there is no SEO
+// value in static prerendering, and several pages use useSearchParams (which
+// triggers a CSR-bailout error during static export). Forcing dynamic rendering
+// app-wide opts every route out of static generation, fixing those errors.
+export const dynamic = "force-dynamic";
+
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en">
