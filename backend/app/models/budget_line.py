@@ -27,8 +27,9 @@ class BudgetLine(Base):
         CheckConstraint("qty_per_units IS NULL OR qty_per_units >= 0", name="ck_budget_line_qty_nonneg"),
         CheckConstraint("rate IS NULL OR rate >= 0", name="ck_budget_line_rate_nonneg"),
         Index("ix_budget_lines_project_head", "project_id", "head_of_expense"),
-        Index("ix_budget_lines_project_id", "project_id"),
-        Index("ix_budget_lines_deleted_at", "deleted_at"),
+        # NOTE: single-column indexes on project_id and deleted_at come from the
+        # columns' own index=True. Re-declaring them here makes create_all emit
+        # CREATE INDEX twice (same name) and fail on a fresh database.
         Index("ix_budget_lines_project_location", "project_id", "location"),
     )
 

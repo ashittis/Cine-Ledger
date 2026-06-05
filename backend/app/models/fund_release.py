@@ -29,7 +29,8 @@ class FundRelease(Base):
         CheckConstraint("amount > 0", name="ck_fund_release_amount_pos"),
         Index("ix_fund_releases_project_cashier", "project_id", "cashier_id"),
         Index("ix_fund_releases_project_date", "project_id", "release_date"),
-        Index("ix_fund_releases_deleted_at", "deleted_at"),
+        # deleted_at index comes from the column's index=True; don't re-declare
+        # it here (a same-named Index makes create_all emit it twice).
     )
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=lambda: str(uuid.uuid4()))

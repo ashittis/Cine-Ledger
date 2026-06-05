@@ -6,6 +6,8 @@ backend/**/__pycache__/
 **/*.pyc
 **/*.pyo
 backend/.env
+backend/.env.production
+backend/.env.*
 backend/uploads/
 backend/*.egg-info/
 backend/dist/
