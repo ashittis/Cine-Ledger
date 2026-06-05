@@ -79,7 +79,32 @@ class Entry(Base):
 
     # Payment Requisition number — the per-project counter the cashier stamps
     # entries with on "Save all". Stable across regenerations / status moves.
+    # Post-v4: this number is sourced from the parent PaymentRequisition's pr_no
+    # when the entry is attached as a line item. Both columns are kept in sync.
     payment_req_no: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+
+    # FK to the first-class PaymentRequisition object (v4). When set, the
+    # entry is a line item of an active PR; immutable once the PR is PAID
+    # (enforced by the entries router in Phase 5).
+    payment_req_id: Mapped[str | None] = mapped_column(
+        String, ForeignKey("payment_requisitions.id", ondelete="SET NULL"),
+        nullable=True, index=True,
+    )
+
+    # v4 Phase 4 — advance reconciliation flag. TRUE marks this row as a
+    # department-wise breakdown of how a prior ADVANCE PR was spent.
+    # Excluded from entry_spend_amount_expr() so it doesn't double-count
+    # against the (separate) advance row that already reduced the budget.
+    is_advance_breakdown: Mapped[bool] = mapped_column(
+        Boolean, default=False, nullable=False, server_default="false",
+    )
+    # Optional FK linking a breakdown entry to its parent ADVANCE PR for
+    # UX/reporting. Budget math doesn't read it — the flag above is the
+    # mechanism.
+    advance_pr_id: Mapped[str | None] = mapped_column(
+        String, ForeignKey("payment_requisitions.id", ondelete="SET NULL"),
+        nullable=True, index=True,
+    )
 
     # Per-row values for user-added columns (see projects.extra_columns).
     extra: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
@@ -136,6 +161,9 @@ class Entry(Base):
     notifications: Mapped[list["Notification"]] = relationship("Notification", back_populates="entry")
     budget_line: Mapped["BudgetLine | None"] = relationship("BudgetLine", back_populates="entries")
     payment_batch: Mapped["PaymentBatch | None"] = relationship("PaymentBatch", back_populates="entries")
+    payment_requisition: Mapped["PaymentRequisition | None"] = relationship(
+        "PaymentRequisition", foreign_keys=[payment_req_id], back_populates="line_items"
+    )
 
     @property
     def balance_amt_payable(self) -> Decimal:

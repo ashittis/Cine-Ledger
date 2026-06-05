@@ -159,9 +159,10 @@ export function ProducerDailyView() {
 
   // ── By-department breakdown ───────────────────────────────────────────────
   const byDept = useMemo(() => {
+    // D2 fallback: department → head_of_expense → category → "Uncategorized".
     const map: Record<string, number> = {};
     entries.forEach((e) => {
-      const key = e.department || e.category || "Other";
+      const key = (e as any).department || (e as any).head_of_expense || (e as any).category || "Uncategorized";
       map[key] = (map[key] || 0) + Number(e.net_payable);
     });
     return Object.entries(map).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([name, amount]) => ({ name, amount }));

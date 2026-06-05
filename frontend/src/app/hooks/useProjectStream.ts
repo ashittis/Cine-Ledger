@@ -13,7 +13,7 @@ export interface StreamEvent {
   id?: string;
 }
 
-type Channel = "budget-lines" | "entries" | "estimated-budget";
+type Channel = "budget-lines" | "entries" | "estimated-budget" | "funds" | "requisitions";
 
 interface Options {
   /** When false, the hook tears down the connection (e.g. while the

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, useCallback } from "react";
+import Link from "next/link";
 import { api } from "@/app/lib/api";
 import { ExpenseSheetTable } from "@/app/components/shared/ExpenseSheetTable";
 import type { EntryRow } from "@/app/components/shared/ExpenseSheetTable";
@@ -8,6 +9,7 @@ import { DateStripNav } from "@/app/components/shared/DateStripNav";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/app/components/ui/select";
 import { todayISO } from "@/app/lib/formatters";
 import { CATEGORIES } from "@/app/lib/constants";
+import { Banknote } from "lucide-react";
 
 interface Project { id: string; name: string; code: string }
 
@@ -66,6 +68,15 @@ export function EPExpenseSheet() {
           />
         )}
         <div className="ml-auto flex items-center gap-2">
+          {selectedProject && (
+            <Link
+              href={`/ep/projects/${selectedProject}/cash-ledger`}
+              className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-md border border-border text-[12px] text-foreground hover:bg-secondary transition-colors"
+              title="View this project's Cashier↔Accountant cash float ledger (read-only)"
+            >
+              <Banknote size={13} strokeWidth={1.5} /> Cash Ledger
+            </Link>
+          )}
           <Select value={categoryFilter} onValueChange={setCategoryFilter}>
             <SelectTrigger className="h-8 w-48 text-[12px]"><SelectValue /></SelectTrigger>
             <SelectContent>

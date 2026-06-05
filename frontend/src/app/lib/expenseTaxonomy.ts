@@ -159,6 +159,11 @@ export interface BudgetLine {
   bank_account_number: string;
   ifsc_code: string;
   paid_amount: number;
+  /** Σ of Cash Ledger spends (non-PR CASH-mode entries) the Accountant
+   * tagged to this budget line. Informational only — does NOT count toward
+   * `paid_amount` or `balance`. Surfaced in the Budget Breakdown "Float
+   * spends (info)" column. */
+  float_spend_amount?: number;
   balance: number;
   entry_count: number;
 }

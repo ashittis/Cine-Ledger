@@ -24,7 +24,7 @@ const FY_ACCENT_PALETTE = [
 ];
 
 interface Props {
-  /** Role base path, e.g. "/cashier" or "/accountant". Project cards drill into `${basePath}/projects/{id}`. */
+  /** Role base path, e.g. "/accountant" or "/accounts-team". Project cards drill into `${basePath}/projects/{id}`. */
   basePath: string;
   projects: ProjectCard[];
   loading?: boolean;

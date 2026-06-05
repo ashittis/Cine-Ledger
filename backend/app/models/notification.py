@@ -12,6 +12,15 @@ class NotificationType(str, PyEnum):
     ENTRY_FLAGGED = "entry_flagged"
     ENTRY_PAYMENT_RELEASED = "entry_payment_released"
     USER_INVITED = "user_invited"
+    FUNDS_RELEASED = "funds_released"
+    FUNDS_RETURNED = "funds_returned"
+    FUNDS_REQUESTED = "funds_requested"
+    # Payment Requisition chain (v4).
+    PR_RAISED = "pr_raised"            # → first chain step's role
+    PR_AWAITING = "pr_awaiting"        # → each new current-step role
+    PR_RETURNED = "pr_returned"        # → preparer
+    PR_APPROVED = "pr_approved"        # → Account's Team (ready to mark paid)
+    PR_PAID = "pr_paid"                # → preparer + producer (+ EPs for ADVANCE)
 
 
 class Notification(Base):
@@ -26,6 +35,15 @@ class Notification(Base):
     actor_id: Mapped[str | None] = mapped_column(String, ForeignKey("users.id"), nullable=True)
     type: Mapped[NotificationType] = mapped_column(Enum(NotificationType), nullable=False)
     entry_id: Mapped[str | None] = mapped_column(String, ForeignKey("entries.id", ondelete="SET NULL"), nullable=True)
+    fund_release_id: Mapped[str | None] = mapped_column(
+        String, ForeignKey("fund_releases.id", ondelete="SET NULL"), nullable=True
+    )
+    fund_request_id: Mapped[str | None] = mapped_column(
+        String, ForeignKey("fund_requests.id", ondelete="SET NULL"), nullable=True
+    )
+    pr_id: Mapped[str | None] = mapped_column(
+        String, ForeignKey("payment_requisitions.id", ondelete="SET NULL"), nullable=True
+    )
     message: Mapped[str] = mapped_column(Text, nullable=False)
     is_read: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)

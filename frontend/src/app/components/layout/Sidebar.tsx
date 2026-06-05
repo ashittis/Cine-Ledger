@@ -1,12 +1,14 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useAuth } from "@/app/context/AuthContext";
+import { api } from "@/app/lib/api";
 import {
   LayoutDashboard, Users, FileSpreadsheet,
   FolderOpen, Film, ChevronLeft, Package, Wallet, Layers, ClipboardList,
-  CalendarRange, Hourglass,
+  CalendarRange, Hourglass, Banknote, Inbox,
   type LucideIcon,
 } from "lucide-react";
 import { cn } from "@/app/components/ui/utils";
@@ -16,6 +18,37 @@ interface NavItem {
   label: string;
   icon: LucideIcon;
   end?: boolean;
+  /** PR-inbox count, shown as a small pill next to the label. */
+  badge?: number;
+}
+
+/** v4 Phase 6 — every chain role gets a live count of "PRs awaiting my
+ * attention" rendered as a badge next to the PR Inbox sidebar link. The
+ * count comes from /payment-requisitions/inbox/me/count, refreshed on a
+ * 60s timer (cheap enough; sidebar is mounted once for the session). */
+const CHAIN_ROLES = new Set([
+  "accountant", "accounts_team", "executive_producer",
+  "audit", "finance_controller", "ceo", "producer",
+]);
+
+function usePRInboxCount(userRole: string | undefined): number | null {
+  const [count, setCount] = useState<number | null>(null);
+  useEffect(() => {
+    if (!userRole || !CHAIN_ROLES.has(userRole)) {
+      setCount(null);
+      return;
+    }
+    let cancelled = false;
+    const fetchCount = () => {
+      api.get<{ count: number }>("/payment-requisitions/inbox/me/count", { fresh: true })
+        .then((d) => { if (!cancelled) setCount(d.count); })
+        .catch(() => { if (!cancelled) setCount(null); });
+    };
+    fetchCount();
+    const id = window.setInterval(fetchCount, 60_000);
+    return () => { cancelled = true; window.clearInterval(id); };
+  }, [userRole]);
+  return count;
 }
 
 interface NavGroup {
@@ -39,7 +72,9 @@ function buildModel(
   userRole: string | undefined,
 ): SidebarModel {
   // Inside a project — the only nav surface complex enough to need groups.
-  const inProject = pathname.match(/^\/(cashier|accountant)\/projects\/([^/]+)/);
+  // After v4 rename: per-project roles with project-scoped URLs are the new
+  // `accountant` (was cashier) and `accounts-team` (was accountant).
+  const inProject = pathname.match(/^\/(accountant|accounts-team)\/projects\/([^/]+)/);
   if (inProject) {
     const roleSeg = inProject[1];
     const base = `/${roleSeg}/projects/${inProject[2]}`;
@@ -56,23 +91,28 @@ function buildModel(
 
     // EXECUTE + TRACK differ per role because the default landing page
     // (the `base` URL) opens a different surface for each role:
-    //   - accountant lands on Expense Sheet (their daily review surface)
-    //   - cashier lands on Budget Breakdown (their read-only summary)
+    //   - accounts-team lands on Expense Sheet (their daily review surface)
+    //   - accountant   lands on Budget Breakdown (their read-only summary)
     // Preserve that behaviour by routing each role's `base` link through
     // the matching group.
-    const executeItems: NavItem[] = roleSeg === "accountant"
+    const isAccountsTeam = roleSeg === "accounts-team";
+    // PR Inbox link points to the global inbox, filtered to this project.
+    const prInboxHref = `/${roleSeg}/inbox?project_id=${inProject[2]}`;
+    const executeItems: NavItem[] = isAccountsTeam
       ? [
           { to: base, label: "New Payment Requisition", icon: FileSpreadsheet, end: true },
+          { to: prInboxHref, label: "PR Inbox", icon: Inbox },
           { to: `${base}/pending-pr`, label: "Pending PR", icon: Hourglass },
           { to: `${base}/assets`, label: "PR Sheets", icon: FolderOpen },
         ]
       : [
           { to: `${base}/expenses`, label: "New Payment Requisition", icon: FileSpreadsheet },
+          { to: prInboxHref, label: "PR Inbox", icon: Inbox },
           { to: `${base}/pending-pr`, label: "Pending PR", icon: Hourglass },
           { to: `${base}/assets`, label: "PR Sheets", icon: FolderOpen },
         ];
 
-    const trackItems: NavItem[] = roleSeg === "accountant"
+    const trackItems: NavItem[] = isAccountsTeam
       ? [
           { to: `${base}/breakdown`, label: "Budget Breakdown", icon: Layers },
           { to: `${base}/inventory`, label: "Inventory", icon: Package },
@@ -82,11 +122,19 @@ function buildModel(
           { to: `${base}/inventory`, label: "Inventory", icon: Package },
         ];
 
+    // CASH — Plane B. Visually separated from EXECUTE (which carries the PR
+    // workflow on Plane A) so the cashier↔accountant float ledger is its own
+    // surface, not buried in the requisition stack.
+    const cashItems: NavItem[] = [
+      { to: `${base}/cash-ledger`, label: "Cash Ledger", icon: Banknote },
+    ];
+
     return {
       backLink,
       groups: [
         { label: "PLAN", items: planItems },
         { label: "EXECUTE", items: executeItems },
+        { label: "CASH", items: cashItems },
         { label: "TRACK", items: trackItems },
       ],
     };
@@ -100,19 +148,40 @@ function buildModel(
       items = [{ to: "/admin", label: "Admin Console", icon: Users }];
       break;
     case "producer":
-      items = [{ to: "/producer", label: "Dashboard", icon: LayoutDashboard }];
+      items = [
+        { to: "/producer", label: "Dashboard", icon: LayoutDashboard, end: true },
+        { to: "/producer/inbox", label: "PR Approvals", icon: Inbox },
+      ];
       break;
     case "executive_producer":
       items = [
         // EP sees the cross-project entries dashboard (read-only review);
         // the "New" prefix is reserved for the per-project create surface.
-        { to: "/ep", label: "Payment Requisitions", icon: FileSpreadsheet },
+        { to: "/ep", label: "Payment Requisitions", icon: FileSpreadsheet, end: true },
+        { to: "/ep/inbox", label: "PR Inbox", icon: Inbox },
         { to: "/assets", label: "Assets", icon: FolderOpen },
       ];
       break;
-    case "cashier":
     case "accountant":
-      items = [{ to: `/${userRole}`, label: "Projects", icon: Film, end: true }];
+      items = [
+        { to: "/accountant", label: "Projects", icon: Film, end: true },
+        { to: "/accountant/inbox", label: "PR Inbox", icon: Inbox },
+      ];
+      break;
+    case "accounts_team":
+      items = [
+        { to: "/accounts-team", label: "Projects", icon: Film, end: true },
+        { to: "/accounts-team/inbox", label: "PR Inbox", icon: Inbox },
+      ];
+      break;
+    case "audit":
+      items = [{ to: "/audit", label: "PR Inbox", icon: FileSpreadsheet, end: true }];
+      break;
+    case "finance_controller":
+      items = [{ to: "/finance-controller", label: "PR Inbox", icon: FileSpreadsheet, end: true }];
+      break;
+    case "ceo":
+      items = [{ to: "/ceo", label: "PR Inbox", icon: FileSpreadsheet, end: true }];
       break;
     default:
       items = [];
@@ -120,17 +189,39 @@ function buildModel(
   return { groups: [{ label: "", items }] };
 }
 
+/** Labels of nav items that should carry the PR-inbox count badge. The
+ * audit/FC/CEO landing pages are themselves the inbox, so their "PR Inbox"
+ * label triggers the badge too. */
+const PR_INBOX_LABELS = new Set(["PR Inbox", "PR Approvals"]);
+
 export function Sidebar() {
   const { user } = useAuth();
   const pathname = usePathname();
   const model = buildModel(pathname, user?.role);
+  const prInboxCount = usePRInboxCount(user?.role);
+
+  // Stamp the badge onto every PR-inbox-shaped nav item (works for the
+  // outside-project nav AND the in-project EXECUTE group). Skipped when the
+  // current user isn't a chain role (count is null → no badge anywhere).
+  if (prInboxCount !== null && prInboxCount > 0) {
+    for (const group of model.groups) {
+      for (const item of group.items) {
+        if (PR_INBOX_LABELS.has(item.label)) {
+          item.badge = prInboxCount;
+        }
+      }
+    }
+  }
 
   const HOME_BY_ROLE: Record<string, string> = {
     admin: "/admin",
     producer: "/producer",
     executive_producer: "/ep",
-    cashier: "/cashier",
     accountant: "/accountant",
+    accounts_team: "/accounts-team",
+    audit: "/audit",
+    finance_controller: "/finance-controller",
+    ceo: "/ceo",
   };
   const homeHref = user?.role ? HOME_BY_ROLE[user.role] ?? "/" : "/";
 
@@ -206,7 +297,15 @@ function SidebarLink({
         />
       )}
       <item.icon size={14} strokeWidth={1.5} className="flex-shrink-0" />
-      <span className="truncate">{item.label}</span>
+      <span className="truncate flex-1">{item.label}</span>
+      {item.badge !== undefined && item.badge > 0 && (
+        <span
+          aria-label={`${item.badge} pending`}
+          className="ml-auto rounded-full bg-primary text-primary-foreground text-[10px] font-medium px-1.5 min-w-[18px] h-[18px] inline-flex items-center justify-center tabular-nums"
+        >
+          {item.badge > 99 ? "99+" : item.badge}
+        </span>
+      )}
     </Link>
   );
 }

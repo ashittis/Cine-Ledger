@@ -31,8 +31,11 @@ const ROLE_BADGE: Record<Role, { bg: string; text: string }> = {
   admin: { bg: "var(--status-under-review-bg)", text: "var(--chart-5)" },
   producer: { bg: "var(--status-under-review-bg)", text: "var(--status-under-review-text)" },
   executive_producer: { bg: "var(--status-under-review-bg)", text: "var(--status-under-review-text)" },
-  cashier: { bg: "var(--status-pending-bg)", text: "var(--status-pending-text)" },
-  accountant: { bg: "var(--status-approved-bg)", text: "var(--status-approved-text)" },
+  accountant: { bg: "var(--status-pending-bg)", text: "var(--status-pending-text)" },
+  accounts_team: { bg: "var(--status-approved-bg)", text: "var(--status-approved-text)" },
+  audit: { bg: "var(--status-under-review-bg)", text: "var(--status-under-review-text)" },
+  finance_controller: { bg: "var(--status-approved-bg)", text: "var(--status-approved-text)" },
+  ceo: { bg: "var(--status-approved-bg)", text: "var(--chart-5)" },
 };
 
 const INVITE_BADGE: Record<string, { bg: string; text: string; label: string }> = {
@@ -51,7 +54,7 @@ export function AdminConsole() {
   const [projects, setProjects] = useState<Project[]>([]);
 
   const [inviteOpen, setInviteOpen] = useState(false);
-  const [inviteForm, setInviteForm] = useState({ name: "", email: "", role: "cashier" as Role });
+  const [inviteForm, setInviteForm] = useState({ name: "", email: "", role: "accountant" as Role });
 
   const [editUser, setEditUser] = useState<User | null>(null);
 
@@ -77,7 +80,7 @@ export function AdminConsole() {
       await api.post("/users/invite", inviteForm);
       toast.success("Invite sent — the user will receive an email with login credentials");
       setInviteOpen(false);
-      setInviteForm({ name: "", email: "", role: "cashier" });
+      setInviteForm({ name: "", email: "", role: "accountant" });
       reloadUsers();
     } catch (err: any) {
       toast.error(err.message || "Failed to send invite");
@@ -411,7 +414,7 @@ export function AdminConsole() {
                   </SelectContent>
                 </Select>
               </div>
-              {["executive_producer", "cashier"].includes(editUser.role) && (
+              {["executive_producer", "accountant"].includes(editUser.role) && (
                 <div className="space-y-1.5">
                   <Label>Projects</Label>
                   <div className="space-y-1.5 border border-border rounded-md p-3 max-h-40 overflow-y-auto bg-card">

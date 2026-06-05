@@ -1,10 +1,10 @@
 import { ProtectedRoute } from "@/app/ProtectedRoute";
-import { AccountantProjectDashboard } from "@/app/pages/accountant/AccountantProjectDashboard";
+import { AccountantProjectPicker } from "@/app/pages/accountant/AccountantProjectPicker";
 
 export default function AccountantPage() {
   return (
     <ProtectedRoute allowedRoles={["accountant"]}>
-      <AccountantProjectDashboard />
+      <AccountantProjectPicker />
     </ProtectedRoute>
   );
 }

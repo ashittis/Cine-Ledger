@@ -22,8 +22,11 @@ import {
 
 const SEGMENT_LABELS: Record<string, string> = {
   producer: "Producer",
-  cashier: "Cashier",
   accountant: "Accountant",
+  "accounts-team": "Account's Team",
+  audit: "Audit",
+  "finance-controller": "Finance Controller",
+  ceo: "CEO",
   ep: "Executive Producer",
   admin: "Admin",
   projects: "Projects",
@@ -40,7 +43,7 @@ const SEGMENT_LABELS: Record<string, string> = {
 // URL first-segments that ARE real role landing routes. Anything else as a
 // first segment (projects, entries, assets) is a role-less shared route with
 // no standalone parent — its breadcrumb must point at the user's role home.
-const ROLE_SEGMENTS = new Set(["producer", "cashier", "accountant", "ep", "admin"]);
+const ROLE_SEGMENTS = new Set(["producer", "accountant", "accounts-team", "ep", "admin", "audit", "finance-controller", "ceo"]);
 
 function isDynamicSegment(seg: string): boolean {
   // Treat 24+ char ids, UUIDs, ISO-date strings, and numeric ids as dynamic.

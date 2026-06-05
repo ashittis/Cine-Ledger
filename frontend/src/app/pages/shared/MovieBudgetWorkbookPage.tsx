@@ -54,12 +54,12 @@ interface WorkbookOut {
 // Roles allowed to edit the workbook. Aligns with backend _EDIT_ROLES in
 // routers/movie_budget.py — Cashier + Producer + Admin only. Accountant and
 // EP see a read-only sheet.
-const EDITABLE_ROLES = new Set(["cashier", "producer", "admin"]);
+const EDITABLE_ROLES = new Set(["accountant", "producer", "admin"]);
 
 export function MovieBudgetWorkbookPage() {
   const { user } = useAuth();
   const { projectId } = useParams() as { projectId: string };
-  const backHref = user?.role === "accountant" ? "/accountant" : "/cashier";
+  const backHref = user?.role === "accounts_team" ? "/accounts-team" : "/accountant";
   const readOnly = !user || !EDITABLE_ROLES.has(user.role);
 
   const [tabs, setTabs] = useState<WorkbookTab[]>([]);

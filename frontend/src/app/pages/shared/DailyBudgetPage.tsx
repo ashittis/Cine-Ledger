@@ -48,8 +48,8 @@ export function DailyBudgetPage() {
   const { user } = useAuth();
   const router = useRouter();
   const { projectId } = useParams() as { projectId: string };
-  const backHref = user?.role === "accountant" ? "/accountant" : "/cashier";
-  const roleSeg = user?.role === "accountant" ? "accountant" : "cashier";
+  const backHref = user?.role === "accounts_team" ? "/accounts-team" : "/accountant";
+  const roleSeg = user?.role === "accounts_team" ? "accounts-team" : "accountant";
   const canEdit = !!user && SCHEDULE_EDIT_ROLES.has(user.role);
 
   const [schedules, setSchedules] = useState<ScheduleCard[] | null>(null);
@@ -200,7 +200,7 @@ export function DailyBudgetPage() {
         open={createOpen}
         onClose={() => setCreateOpen(false)}
         projectId={projectId}
-        roleSeg={roleSeg as "cashier" | "accountant"}
+        roleSeg={roleSeg as "accountant" | "accounts_team"}
         onCreated={load}
       />
     </div>

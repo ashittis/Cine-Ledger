@@ -28,7 +28,7 @@ router = APIRouter(tags=["movie-budget-templates"])
 # minus Cashier — templates affect the whole org, not just one project).
 _MANAGE_ROLES = (Role.ADMIN, Role.PRODUCER)
 # Anyone with project access can apply a template into their project.
-_APPLY_ROLES = (Role.CASHIER, Role.PRODUCER, Role.ADMIN)
+_APPLY_ROLES = (Role.ACCOUNTANT, Role.PRODUCER, Role.ADMIN)
 
 
 @router.get("/movie-budget-templates", response_model=list[TemplateListItem])

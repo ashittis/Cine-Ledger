@@ -224,7 +224,7 @@ async def delete_document(
 ):
     doc = await _doc_with_access(db, current_user, doc_id)
     entry = await db.get(Entry, doc.entry_id)
-    is_accountant = current_user.role in (Role.ACCOUNTANT, Role.ADMIN)
+    is_accountant = current_user.role in (Role.ACCOUNTS_TEAM, Role.ADMIN)
     if entry.created_by_id != current_user.id and not is_accountant:
         raise HTTPException(status_code=403, detail="Not authorized")
     allowed = [EntryStatus.PENDING, EntryStatus.FLAGGED]

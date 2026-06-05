@@ -26,7 +26,7 @@ export function AssetsPage() {
   const router = useRouter();
   const { user } = useAuth();
   const { projectId } = useParams() as { projectId: string };
-  const backHref = user?.role === "accountant" ? "/accountant" : "/cashier";
+  const backHref = user?.role === "accounts_team" ? "/accounts-team" : "/accountant";
   const [sheets, setSheets] = useState<PrSheet[]>([]);
   const [loading, setLoading] = useState(false);
 

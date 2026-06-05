@@ -54,14 +54,15 @@ from app.services.estimated_budget_service import (
 
 router = APIRouter(tags=["daily-budget"])
 
-# Schedule editing: Admin / Producer / Accountant. Cashier + EP read-only on
-# the schedule. Cashier becomes editor on the Daily Budget Sheet (Phase B).
-_SCHEDULE_EDIT_ROLES = (Role.ADMIN, Role.PRODUCER, Role.ACCOUNTANT)
-# Daily Budget Sheet editing: Cashier joins (they're the ones logging spend).
-_SHEET_EDIT_ROLES = (Role.ADMIN, Role.PRODUCER, Role.ACCOUNTANT, Role.CASHIER)
-# Estimated Budget editing: Cashier also edits — per the new spec §14 they
-# author the schedule-level estimate that the daily sheets draw GIVEN from.
-_ESTIMATED_EDIT_ROLES = (Role.ADMIN, Role.PRODUCER, Role.ACCOUNTANT, Role.CASHIER)
+# Schedule editing: Admin / Producer / Account's Team. The per-project Accountant
+# and EP are read-only on the schedule. (Accountant becomes editor on the
+# Daily Budget Sheet — they log the spend.)
+_SCHEDULE_EDIT_ROLES = (Role.ADMIN, Role.PRODUCER, Role.ACCOUNTS_TEAM)
+# Daily Budget Sheet editing: the per-project Accountant joins (they log spend).
+_SHEET_EDIT_ROLES = (Role.ADMIN, Role.PRODUCER, Role.ACCOUNTS_TEAM, Role.ACCOUNTANT)
+# Estimated Budget editing: the per-project Accountant authors the
+# schedule-level estimate that the daily sheets draw GIVEN from.
+_ESTIMATED_EDIT_ROLES = (Role.ADMIN, Role.PRODUCER, Role.ACCOUNTS_TEAM, Role.ACCOUNTANT)
 
 
 # ── Daily Sheet helpers (Phase B) ────────────────────────────────────────
@@ -141,10 +142,10 @@ def _assert_writable(day: ShootDay, sheet: DailyBudgetSheet, user: User) -> None
             status_code=412,
             detail="Day is locked. Unlock the day to edit its sheet.",
         )
-    if sheet.is_submitted and user.role == Role.CASHIER:
+    if sheet.is_submitted and user.role == Role.ACCOUNTANT:
         raise HTTPException(
             status_code=412,
-            detail="Sheet is submitted. Only Accountant / Producer can edit further.",
+            detail="Sheet is submitted. Only Account's Team / Producer can edit further.",
         )
 
 
@@ -803,7 +804,7 @@ async def correct_daily_row(
     row_id: str,
     body: _CorrectionRequest,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(require_roles(Role.ACCOUNTANT, Role.ADMIN, Role.PRODUCER)),
+    current_user: User = Depends(require_roles(Role.ACCOUNTS_TEAM, Role.ADMIN, Role.PRODUCER)),
     x_client_id: str | None = Header(default=None, alias="X-Client-Id"),
 ):
     """Apply an accountant correction to a single daily row.

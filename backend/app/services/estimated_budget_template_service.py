@@ -52,7 +52,7 @@ async def list_visible_templates(
         manage shared templates across the org).
     """
     base = select(EstimatedBudgetTemplate)
-    if user.role in (Role.ADMIN, Role.PRODUCER, Role.ACCOUNTANT):
+    if user.role in (Role.ADMIN, Role.PRODUCER, Role.ACCOUNTS_TEAM):
         # All templates visible to org-admins.
         stmt = base.order_by(
             EstimatedBudgetTemplate.is_system.desc(),

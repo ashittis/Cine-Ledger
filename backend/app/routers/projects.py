@@ -16,14 +16,18 @@ from app.schemas.project import (
 from app.dependencies.access import assert_project_access
 from app.services.realtime_bus import RealtimeBus
 from app.services.taxonomy_service import normalize_taxonomy_update
+from app.services.entry_math import entry_spend_amount_expr
+from app.services.cash_math import cash_spent_amount_expr
+from app.models.fund_release import FundRelease, FundDirection
 
 router = APIRouter(prefix="/projects", tags=["projects"])
 admin_only = require_roles(Role.ADMIN)
 
 
 async def _build_project_out(db: AsyncSession, project: Project) -> ProjectOut:
+    # Plane A (budget) — all payment modes.
     spent_result = await db.execute(
-        select(func.coalesce(func.sum(Entry.amount_to_be_paid), 0))
+        select(func.coalesce(func.sum(entry_spend_amount_expr()), 0))
         .where(Entry.project_id == project.id)
         .where(Entry.deleted_at.is_(None))
     )
@@ -34,22 +38,63 @@ async def _build_project_out(db: AsyncSession, project: Project) -> ProjectOut:
     )
     entry_count = count_result.scalar() or 0
 
+    # Plane B (cash position) — gross/returned/net_advance/cash_spent kept
+    # as DISTINCT fields so a return doesn't silently shrink "released".
+    # cash_in_hand uses CASH-mode entries only (a bank transfer drains the
+    # budget but not the cashier's pocket).
+    rel_result = await db.execute(
+        select(
+            FundRelease.direction,
+            func.coalesce(func.sum(FundRelease.amount), 0).label("total"),
+        )
+        .where(FundRelease.project_id == project.id)
+        .where(FundRelease.deleted_at.is_(None))
+        .group_by(FundRelease.direction)
+    )
+    gross_released = Decimal(0)
+    total_returned = Decimal(0)
+    for row in rel_result.all():
+        if row.direction == FundDirection.RELEASE:
+            gross_released = Decimal(row.total)
+        else:
+            total_returned = Decimal(row.total)
+    net_advance = gross_released - total_returned
+
+    cash_spent_result = await db.execute(
+        select(func.coalesce(func.sum(cash_spent_amount_expr()), 0))
+        .where(Entry.project_id == project.id)
+        .where(Entry.deleted_at.is_(None))
+    )
+    cash_spent = cash_spent_result.scalar() or Decimal(0)
+
     out = ProjectOut.model_validate(project)
     out.total_spent = total_spent
     out.entry_count = entry_count
+    out.gross_released = gross_released
+    out.total_returned = total_returned
+    out.net_advance = net_advance
+    out.cash_spent = cash_spent
+    out.cash_in_hand = net_advance - cash_spent
     return out
 
 
 async def _batch_project_stats(db: AsyncSession, projects: list) -> dict:
-    """Fetch total_spent and entry_count for all projects in 2 queries (avoids N+1)."""
+    """Fetch budget + cash-position stats for all projects in a handful of
+    grouped queries (avoids N+1).
+
+    Plane A (total_spent, entry_count) and Plane B (gross_released,
+    total_returned, net_advance, cash_spent, cash_in_hand) are returned
+    side by side as DISTINCT keys — never folded into each other.
+    """
     if not projects:
         return {}
     project_ids = [p.id for p in projects]
 
+    # Plane A — budget spend (all modes).
     spent_result = await db.execute(
         select(
             Entry.project_id,
-            func.coalesce(func.sum(Entry.amount_to_be_paid), 0).label("total_spent"),
+            func.coalesce(func.sum(entry_spend_amount_expr()), 0).label("total_spent"),
         )
         .where(Entry.project_id.in_(project_ids))
         .where(Entry.deleted_at.is_(None))
@@ -67,13 +112,56 @@ async def _batch_project_stats(db: AsyncSession, projects: list) -> dict:
     )
     count_map = {row.project_id: row.entry_count for row in count_result.all()}
 
-    return {
-        p.id: {
-            "total_spent": spent_map.get(p.id, Decimal(0)),
+    # Plane B — releases / returns kept separate so a return doesn't silently
+    # shrink "released". Grouped by (project_id, direction).
+    rel_result = await db.execute(
+        select(
+            FundRelease.project_id,
+            FundRelease.direction,
+            func.coalesce(func.sum(FundRelease.amount), 0).label("total"),
+        )
+        .where(FundRelease.project_id.in_(project_ids))
+        .where(FundRelease.deleted_at.is_(None))
+        .group_by(FundRelease.project_id, FundRelease.direction)
+    )
+    gross_map: dict[str, Decimal] = {}
+    returned_map: dict[str, Decimal] = {}
+    for row in rel_result.all():
+        if row.direction == FundDirection.RELEASE:
+            gross_map[row.project_id] = Decimal(row.total)
+        else:
+            returned_map[row.project_id] = Decimal(row.total)
+
+    # Plane B — CASH-mode spend (drives cash_in_hand). Bank/UPI/cheque entries
+    # count in Plane A but not here.
+    cash_result = await db.execute(
+        select(
+            Entry.project_id,
+            func.coalesce(func.sum(cash_spent_amount_expr()), 0).label("cash_spent"),
+        )
+        .where(Entry.project_id.in_(project_ids))
+        .where(Entry.deleted_at.is_(None))
+        .group_by(Entry.project_id)
+    )
+    cash_spent_map = {row.project_id: Decimal(row.cash_spent) for row in cash_result.all()}
+
+    out: dict = {}
+    for p in projects:
+        spent = spent_map.get(p.id, Decimal(0))
+        gross = gross_map.get(p.id, Decimal(0))
+        returned = returned_map.get(p.id, Decimal(0))
+        net = gross - returned
+        cash_spent = cash_spent_map.get(p.id, Decimal(0))
+        out[p.id] = {
+            "total_spent": spent,
             "entry_count": count_map.get(p.id, 0),
+            "gross_released": gross,
+            "total_returned": returned,
+            "net_advance": net,
+            "cash_spent": cash_spent,
+            "cash_in_hand": net - cash_spent,
         }
-        for p in projects
-    }
+    return out
 
 
 @router.get("", response_model=list[ProjectOut])
@@ -81,7 +169,7 @@ async def list_projects(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    if current_user.role in [Role.ADMIN, Role.PRODUCER, Role.ACCOUNTANT]:
+    if current_user.role in [Role.ADMIN, Role.PRODUCER, Role.ACCOUNTS_TEAM]:
         result = await db.execute(select(Project).order_by(Project.created_at.desc()))
         projects = result.scalars().all()
     else:
@@ -97,8 +185,14 @@ async def list_projects(
     outs = []
     for p in projects:
         out = ProjectOut.model_validate(p)
-        out.total_spent = stats[p.id]["total_spent"]
-        out.entry_count = stats[p.id]["entry_count"]
+        s = stats[p.id]
+        out.total_spent     = s["total_spent"]
+        out.entry_count     = s["entry_count"]
+        out.gross_released  = s["gross_released"]
+        out.total_returned  = s["total_returned"]
+        out.net_advance     = s["net_advance"]
+        out.cash_spent      = s["cash_spent"]
+        out.cash_in_hand    = s["cash_in_hand"]
         outs.append(out)
     return outs
 
@@ -130,7 +224,7 @@ async def get_project(
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
 
-    if current_user.role not in [Role.ADMIN, Role.PRODUCER, Role.ACCOUNTANT]:
+    if current_user.role not in [Role.ADMIN, Role.PRODUCER, Role.ACCOUNTS_TEAM]:
         assignment = await db.execute(
             select(ProjectAssignment)
             .where(ProjectAssignment.user_id == current_user.id)
@@ -188,7 +282,7 @@ async def set_extra_columns(
     project_id: str,
     body: ExtraColumnsUpdate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(require_roles(Role.CASHIER, Role.ACCOUNTANT, Role.ADMIN)),
+    current_user: User = Depends(require_roles(Role.ACCOUNTANT, Role.ACCOUNTS_TEAM, Role.ADMIN)),
 ):
     """Replace the project's user-added column definitions.
 

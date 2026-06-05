@@ -156,9 +156,9 @@ export function MovieBudgetPage() {
   const { user } = useAuth();
   const confirm = useConfirm();
   const { projectId } = useParams() as { projectId: string };
-  const backHref = user?.role === "accountant" ? "/accountant" : "/cashier";
+  const backHref = user?.role === "accounts_team" ? "/accounts-team" : "/accountant";
   const taxonomy = useProjectTaxonomy(projectId);
-  const canEditCols = user?.role === "cashier" || user?.role === "accountant" || user?.role === "admin";
+  const canEditCols = user?.role === "accountant" || user?.role === "accounts_team" || user?.role === "admin";
 
   const [allRows, setAllRows] = useState<BudgetRow[]>([]);
   const [loading, setLoading] = useState(true);

@@ -421,7 +421,7 @@ async def notify_project_stakeholders(
 
     # Project-scoped roles: ADMIN + PRODUCER (global) + every EP/CASHIER assigned
     # to the project + every ACCOUNTANT (global).
-    global_roles = (Role.ADMIN, Role.PRODUCER, Role.ACCOUNTANT)
+    global_roles = (Role.ADMIN, Role.PRODUCER, Role.ACCOUNTS_TEAM)
     global_users = (await db.execute(
         select(User.id).where(User.role.in_(global_roles)).where(User.is_active.is_(True))
     )).scalars().all()

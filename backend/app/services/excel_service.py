@@ -16,6 +16,9 @@ from app.database import AsyncSessionLocal
 from app.models.entry import Entry, EntryStatus
 from app.models.project import Project
 from app.models.document import Document, DocumentType
+from app.models.payment_requisition import PaymentRequisition, PRStatus, PRType
+from app.models.pr_approval_step import PRApprovalStep, PRStepStatus
+from app.models.user import Role
 
 NAVY = "1A2B4A"
 WHITE = "FFFFFF"
@@ -1666,6 +1669,251 @@ def build_daily_budget_workbook_xlsx(project, detail, sheets_by_day: dict) -> by
 
         # Freeze the top 7 rows + first 2 cols.
         ws.freeze_panes = "C8"
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+# ── v4 Phase 5: PR sheet export ───────────────────────────────────────────
+
+
+# Role → footer-block label, matching the production house's PR sheet titles.
+PR_FOOTER_LABEL: dict[Role, str] = {
+    Role.ACCOUNTANT:          "Prepared by\n\nAccountant",
+    Role.AUDIT:               "Authorised by\n\nAudit",
+    Role.EXECUTIVE_PRODUCER:  "Verified by\n\nExecutive Producer",
+    Role.ACCOUNTS_TEAM:       "Verified by\n\nAccount's Team",
+    Role.FINANCE_CONTROLLER:  "1st Approval\n\nFinance Controller",
+    Role.CEO:                 "2nd Approval\n\nCEO",
+    Role.PRODUCER:            "Final Approval\n\nChairman / Producer",
+}
+
+# Step status → trailing icon for the signature box.
+_STEP_STATUS_TAG: dict[PRStepStatus, str] = {
+    PRStepStatus.APPROVED: "✓ Approved",
+    PRStepStatus.PENDING:  "Pending",
+    PRStepStatus.RETURNED: "✗ Returned",
+}
+
+
+def build_pr_sheet_workbook_xlsx(
+    pr: PaymentRequisition,
+    project: Project,
+    doc_map: dict[str, dict[str, tuple[str, str]]] | None = None,
+) -> bytes:
+    """Render a PR sheet as XLSX — header + 20-column line-item grid + signed
+    chain footer. Matches the production house's paper format used pre-v4.
+
+    Caller must eager-load `pr.line_items`, `pr.steps`, `pr.steps.approver`.
+    The header pulls the actual `pr_no` and `raised_at` (not the project's
+    next-pending PR like the daily sheet does), and the footer renders each
+    chain step's actor name + timestamp + status, not blank signature lines.
+
+    ADVANCE PRs render the authorized amount as a single header row in place
+    of the 20-column grid (they have no vendor line items).
+    """
+    doc_map = doc_map or {}
+    wb = Workbook()
+    ws = wb.active
+    ws.title = f"PR-{pr.pr_no}"
+
+    # ── Header block (rows 1-5) — same band as the daily sheet ───────────
+    raised_label = pr.raised_at.strftime("%d-%m-%Y") if pr.raised_at else "—"
+    pr_type_label = "DAILY ADVANCE" if pr.pr_type == PRType.ADVANCE else "PAYMENT REQUISITION"
+    header_rows = [
+        (1, f"Company Name: {project.production_house_name or '—'}"),
+        (2, f"Movie Name : {project.name}"),
+        (3, f"{pr_type_label} No - {pr.pr_no:03d}"),
+        (4, f"Raised - {raised_label}"),
+        (5, f"Prepared by: {(pr.prepared_by.name if pr.prepared_by else '—')}"),
+    ]
+    for row, text in header_rows:
+        ws.merge_cells(f"A{row}:{LAST_COL}{row}")
+        cell = ws[f"A{row}"]
+        cell.value = text
+        cell.font = Font(name="Calibri", bold=True, size=12 if row == 1 else 11, color="000000")
+        cell.alignment = Alignment(horizontal="left", vertical="center")
+        ws.row_dimensions[row].height = 20
+
+    # ── ADVANCE PR: no line-item grid, just the authorized amount row ────
+    if pr.pr_type == PRType.ADVANCE:
+        ws.merge_cells(f"A7:{LAST_COL}7")
+        amt_cell = ws["A7"]
+        amt_cell.value = (
+            f"Authorized advance: ₹{float(pr.advance_amount or 0):,.2f}    "
+            f"Advance holder: {(pr.advance_holder.name if pr.advance_holder else '—')}"
+        )
+        amt_cell.font = Font(name="Calibri", bold=True, size=12, color="000000")
+        amt_cell.alignment = Alignment(horizontal="center", vertical="center")
+        amt_cell.fill = _color_fill(LIGHT_BLUE)
+        amt_cell.border = all_borders
+        ws.row_dimensions[7].height = 30
+        if pr.note:
+            ws.merge_cells(f"A9:{LAST_COL}9")
+            note_cell = ws["A9"]
+            note_cell.value = f"Note: {pr.note}"
+            note_cell.font = Font(name="Calibri", italic=True, size=10, color="404040")
+            note_cell.alignment = Alignment(horizontal="left", vertical="center", wrap_text=True)
+            ws.row_dimensions[9].height = 40
+        footer_row = 13
+    else:
+        # ── VENDOR_PAYMENT PR: 20-column grid ─────────────────────────────
+        hfill = _color_fill(LIGHT_BLUE)
+        hfont = Font(name="Calibri", bold=True, color="000000", size=11)
+        halign = Alignment(horizontal="center", vertical="center", wrap_text=True)
+        for key, col_name, col_width in COLUMNS:
+            col_letter = COL_LETTER[key]
+            cell = ws[f"{col_letter}7"]
+            cell.value = col_name
+            cell.fill = hfill
+            cell.font = hfont
+            cell.alignment = halign
+            cell.border = all_borders
+            ws.column_dimensions[col_letter].width = col_width
+        ws.row_dimensions[7].height = 40
+        ws.auto_filter.ref = f"A7:{LAST_COL}7"
+
+        link_font = Font(name="Calibri", size=10, color="0563C1", underline="single")
+        missing_font = Font(name="Calibri", size=10, color="AAAAAA")
+        rfont = Font(name="Calibri", size=10, color="000000")
+        row_idx = 8
+        entries = list(pr.line_items or [])
+        for sr, entry in enumerate(entries, start=1):
+            edocs = doc_map.get(entry.id, {})
+            gst_total = _entry_gst_total(entry)
+            values = {
+                "sr_no": sr,
+                "entry_date": entry.entry_date,
+                "category": entry.head_of_expense or entry.category,
+                "description": entry.description,
+                "budget_allocated": float(entry.budget_allocated or 0),
+                "total_bill_amount": float(entry.total_bill_amount),
+                "advance_paid": float(entry.advance_paid or 0),
+                "balance_amt_payable": float(entry.balance_amt_payable),
+                "amount_to_be_paid": float(entry.amount_to_be_paid),
+                "gst_total_amount": float(gst_total),
+                "tds_amount": float(entry.tds_amount or 0),
+                "net_payable": float(entry.net_payable),
+                "bank_account_name": entry.bank_account_name,
+                "bank_account_number": entry.bank_account_number,
+                "ifsc_code": entry.ifsc_code,
+                "pan_number": entry.pan_number,
+                "gst_number": entry.gst_number,
+            }
+            for key, _, _ in COLUMNS:
+                cell = ws[f"{COL_LETTER[key]}{row_idx}"]
+                cell.border = all_borders
+                if key in _DOC_COL_TO_TYPE:
+                    doc = edocs.get(_DOC_COL_TO_TYPE[key])
+                    if doc:
+                        filename, url = doc
+                        cell.value = filename
+                        if url:
+                            cell.hyperlink = url
+                            cell.font = link_font
+                        else:
+                            cell.font = rfont
+                    else:
+                        cell.value = ""
+                        cell.font = missing_font
+                    cell.alignment = Alignment(horizontal="left", vertical="center", wrap_text=True)
+                    continue
+                cell.value = values[key]
+                cell.font = rfont
+                if key in AMOUNT_KEYS:
+                    cell.number_format = INR_FMT
+                    cell.alignment = Alignment(horizontal="right", vertical="center")
+                elif key == "sr_no":
+                    cell.alignment = Alignment(horizontal="center", vertical="center")
+                elif key == "entry_date":
+                    cell.number_format = "DD-MM-YYYY"
+                    cell.alignment = Alignment(horizontal="center", vertical="center")
+                else:
+                    cell.alignment = Alignment(horizontal="left", vertical="center", wrap_text=True)
+            ws.row_dimensions[row_idx].height = 24
+            row_idx += 1
+
+        # Totals row.
+        medium_top = Border(top=medium, bottom=thin, left=thin, right=thin)
+        tfont = Font(name="Calibri", bold=True, color="000000", size=11)
+        label_cell = ws[f"{COL_LETTER['ifsc_code']}{row_idx}"]
+        label_cell.value = "Total"
+        label_cell.font = tfont
+        label_cell.border = medium_top
+        label_cell.alignment = Alignment(horizontal="right", vertical="center")
+        for key, _, _ in COLUMNS:
+            cell = ws[f"{COL_LETTER[key]}{row_idx}"]
+            cell.border = medium_top
+            if key in AMOUNT_KEYS:
+                total = sum(
+                    (Decimal(str(values_get(e, key))) for e in entries),
+                    Decimal(0),
+                ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+                cell.value = float(total)
+                cell.font = tfont
+                cell.number_format = INR_FMT
+                cell.alignment = Alignment(horizontal="right", vertical="center")
+        ws.row_dimensions[row_idx].height = 22
+        footer_row = row_idx + 4
+
+    # ── Signature footer — actual chain state, not blank placeholders ────
+    # The 7 chain steps are spread across 7 footer columns. Each box shows:
+    #   role · approver name · status icon · timestamp
+    # so the signed sheet IS the audit trail in a single page.
+    afont = Font(name="Calibri", bold=True, size=10, color="000000")
+    afont_status = Font(name="Calibri", italic=True, size=9, color="404040")
+    # Pick 7 anchor columns spread evenly across the layout. With 20 columns
+    # this is roughly every 3 columns — gives each signature a 3-col footprint.
+    footer_anchor_keys = [
+        "sr_no", "category", "advance_paid", "amount_to_be_paid",
+        "net_payable", "ifsc_code", "agreement_copy",
+    ]
+    steps_by_order = {s.step_order: s for s in (pr.steps or [])}
+    for i, anchor_key in enumerate(footer_anchor_keys):
+        step = steps_by_order.get(i)
+        if step is None:
+            continue
+        label = PR_FOOTER_LABEL.get(step.role, step.role.value)
+        approver = step.approver.name if step.approver else "—"
+        decided = (
+            step.decided_at.strftime("%d-%m-%Y %H:%M") if step.decided_at else "—"
+        )
+        status_tag = _STEP_STATUS_TAG.get(step.status, step.status.value)
+        cell = ws[f"{COL_LETTER[anchor_key]}{footer_row}"]
+        cell.value = f"{label}\n\n{approver}\n{status_tag} · {decided}"
+        cell.font = afont if step.status == PRStepStatus.APPROVED else afont_status
+        cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+        cell.border = all_borders
+    ws.row_dimensions[footer_row].height = 100
+
+    # Status / paid stamp at the bottom.
+    stamp_row = footer_row + 3
+    ws.merge_cells(f"A{stamp_row}:{LAST_COL}{stamp_row}")
+    stamp_cell = ws[f"A{stamp_row}"]
+    if pr.status == PRStatus.PAID:
+        paid_date = pr.paid_at.strftime("%d-%m-%Y") if pr.paid_at else "—"
+        paid_by = pr.paid_by.name if pr.paid_by else "—"
+        stamp_cell.value = f"PAID on {paid_date} by {paid_by}"
+        stamp_cell.fill = _color_fill("BBF7D0")
+    elif pr.status == PRStatus.APPROVED:
+        stamp_cell.value = "APPROVED — ready for payment"
+        stamp_cell.fill = _color_fill("DCFCE7")
+    elif pr.status == PRStatus.RETURNED:
+        stamp_cell.value = "RETURNED — with the preparer"
+        stamp_cell.fill = _color_fill("FEE2E2")
+    elif pr.status == PRStatus.IN_APPROVAL:
+        stamp_cell.value = "IN APPROVAL — chain in progress"
+        stamp_cell.fill = _color_fill("FEF3C7")
+    else:
+        stamp_cell.value = "DRAFT"
+        stamp_cell.fill = _color_fill(LIGHT_GRAY)
+    stamp_cell.font = Font(name="Calibri", bold=True, size=12, color="000000")
+    stamp_cell.alignment = Alignment(horizontal="center", vertical="center")
+    stamp_cell.border = all_borders
+    ws.row_dimensions[stamp_row].height = 28
+
+    ws.freeze_panes = "A8"
 
     buf = io.BytesIO()
     wb.save(buf)

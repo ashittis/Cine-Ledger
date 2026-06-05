@@ -24,7 +24,7 @@ from app.schemas.budget import compute_amount
 
 router = APIRouter(tags=["budget-templates"])
 
-_SEED_ROLES = (Role.ADMIN, Role.PRODUCER, Role.ACCOUNTANT, Role.CASHIER)
+_SEED_ROLES = (Role.ADMIN, Role.PRODUCER, Role.ACCOUNTS_TEAM, Role.ACCOUNTANT)
 
 
 @router.get("/budget-templates", response_model=list[BudgetTemplateSummary])

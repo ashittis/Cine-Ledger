@@ -9,12 +9,13 @@ from datetime import datetime
 from app.dependencies.db import get_db
 from app.dependencies.auth import require_roles
 from app.models.user import User, Role
-from app.models.entry import Entry, EntryStatus
+from app.models.entry import Entry, EntryStatus, PaymentMode
 from app.models.budget_line import BudgetLine
 from app.models.project import Project
 from app.models.audit_log import AuditLog
 from app.dependencies.access import assert_project_access
 from app.services.realtime_bus import RealtimeBus
+from app.services.entry_math import entry_spend_amount_expr
 from app.constants.expense_taxonomy import HEADS, SUBHEADS, is_valid_head, is_valid_pair
 from app.services.taxonomy_service import merged_pair_valid
 from app.schemas.budget import (
@@ -24,7 +25,7 @@ from app.schemas.budget import (
 
 router = APIRouter(tags=["budget"])
 
-_BUDGET_ROLES = (Role.CASHIER, Role.ACCOUNTANT)
+_BUDGET_ROLES = (Role.ACCOUNTANT, Role.ACCOUNTS_TEAM)
 _Z = Decimal("0.00")
 
 # Reserved head name for the cashier's petty-cash pool. Entries logged by the
@@ -40,15 +41,18 @@ async def get_expense_taxonomy(_: User = Depends(require_roles(*Role))):
 
 
 async def _paid_map(db: AsyncSession, project_id: str) -> dict[str, Decimal]:
-    """{budget_line_id: Σ amount_to_be_paid} for every non-deleted entry.
+    """{budget_line_id: Σ net_payable} for every non-deleted entry.
 
     No status gate: in this workflow every saved entry counts immediately
     against the budget — there is no Approve/Release step that admits it.
+
+    Uses entry_spend_amount_expr() for a single-sourced spend definition —
+    same number the project picker / dashboard show. Plane A only.
     """
     rows = (await db.execute(
         select(
             Entry.budget_line_id,
-            func.coalesce(func.sum(Entry.amount_to_be_paid), 0),
+            func.coalesce(func.sum(entry_spend_amount_expr()), 0),
         )
         .where(Entry.project_id == project_id)
         .where(Entry.budget_line_id.is_not(None))
@@ -59,17 +63,17 @@ async def _paid_map(db: AsyncSession, project_id: str) -> dict[str, Decimal]:
 
 
 async def _released_paid_map(db: AsyncSession, project_id: str) -> dict[str, Decimal]:
-    """{budget_line_id: Σ amount_to_be_paid} for non-deleted entries whose
+    """{budget_line_id: Σ net_payable} for non-deleted entries whose
     payment has been RELEASED (`released_at IS NOT NULL`).
 
     Distinct from `_paid_map`, which counts every saved entry. The Pending
     PR aggregation needs the released-only figure to separate "cash out
-    the door" from "committed but not yet paid".
+    the door" from "committed but not yet paid". Plane A only.
     """
     rows = (await db.execute(
         select(
             Entry.budget_line_id,
-            func.coalesce(func.sum(Entry.amount_to_be_paid), 0),
+            func.coalesce(func.sum(entry_spend_amount_expr()), 0),
         )
         .where(Entry.project_id == project_id)
         .where(Entry.budget_line_id.is_not(None))
@@ -93,13 +97,38 @@ async def _pcf_cashier_drain(db: AsyncSession, project_id: str) -> Decimal:
         .join(User, Entry.created_by_id == User.id)
         .where(Entry.project_id == project_id)
         .where(Entry.deleted_at.is_(None))
-        .where(User.role == Role.CASHIER)
+        .where(User.role == Role.ACCOUNTANT)
         .where(
             (Entry.head_of_expense != PETTY_CASH_FLOAT_HEAD)
             | (Entry.head_of_expense.is_(None))
         )
     )
     return Decimal(result.scalar() or 0)
+
+
+async def _float_spend_map(db: AsyncSession, project_id: str) -> dict[str, Decimal]:
+    """{budget_line_id: Σ net_payable} for Cash Ledger spends — informational only.
+
+    Cash Ledger spends are non-PR CASH-mode entries the Accountant types to
+    record how they used their float. They do NOT reduce the movie budget
+    (Plane A), but the Budget Breakdown view surfaces them in a separate
+    column so HO can see where the float went, dept-wise.
+    """
+    spend_expr = Entry.amount_to_be_paid + Entry.gst_amount - Entry.tds_amount
+    rows = (await db.execute(
+        select(
+            Entry.budget_line_id,
+            func.coalesce(func.sum(spend_expr), 0),
+        )
+        .where(Entry.project_id == project_id)
+        .where(Entry.budget_line_id.is_not(None))
+        .where(Entry.deleted_at.is_(None))
+        .where(Entry.payment_req_id.is_(None))
+        .where(Entry.is_advance_breakdown.is_(False))
+        .where(Entry.payment_mode == PaymentMode.CASH)
+        .group_by(Entry.budget_line_id)
+    )).all()
+    return {r[0]: Decimal(r[1]) for r in rows}
 
 
 async def _count_map(db: AsyncSession, project_id: str) -> dict[str, int]:
@@ -113,9 +142,10 @@ async def _count_map(db: AsyncSession, project_id: str) -> dict[str, int]:
     return {r[0]: int(r[1]) for r in rows}
 
 
-def _to_out(line: BudgetLine, paid: Decimal, count: int) -> BudgetLineOut:
+def _to_out(line: BudgetLine, paid: Decimal, count: int, float_spend: Decimal = _Z) -> BudgetLineOut:
     o = BudgetLineOut.model_validate(line)
     o.paid_amount = paid
+    o.float_spend_amount = float_spend
     o.balance = (line.budgeted_amount or _Z) - paid
     o.entry_count = count
     return o
@@ -149,7 +179,11 @@ async def list_budget_lines(
     lines = (await db.execute(q)).scalars().all()
     paid = await _paid_map(db, project_id)
     counts = await _count_map(db, project_id)
-    return [_to_out(l, paid.get(l.id, _Z), counts.get(l.id, 0)) for l in lines]
+    float_spends = await _float_spend_map(db, project_id)
+    return [
+        _to_out(l, paid.get(l.id, _Z), counts.get(l.id, 0), float_spends.get(l.id, _Z))
+        for l in lines
+    ]
 
 
 @router.get("/projects/{project_id}/budget-lines.xlsx")

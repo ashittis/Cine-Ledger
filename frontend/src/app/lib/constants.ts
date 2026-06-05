@@ -1,20 +1,52 @@
-export type Role = "admin" | "producer" | "executive_producer" | "cashier" | "accountant";
+// v4 role re-addressing (matches the production house's PR sheet chain).
+// Pre-v4 had `cashier` + `accountant`; the rename:
+//   old "cashier"   → "accountant"     (per-project; PR preparer)
+//   old "accountant" → "accounts_team"  (per-project; HO finance verifiers)
+// Three new company-wide roles join: audit, finance_controller, ceo.
+export type Role =
+  | "admin"
+  | "producer"
+  | "executive_producer"
+  | "accountant"
+  | "accounts_team"
+  | "audit"
+  | "finance_controller"
+  | "ceo";
 
 export const ROLE_HOME: Record<Role, string> = {
   admin: "/admin",
   producer: "/producer",
   executive_producer: "/ep",
-  cashier: "/cashier",
   accountant: "/accountant",
+  accounts_team: "/accounts-team",
+  audit: "/audit",
+  finance_controller: "/finance-controller",
+  ceo: "/ceo",
 };
 
 export const ROLE_LABELS: Record<Role, string> = {
   admin: "Admin",
   producer: "Producer",
   executive_producer: "Executive Producer",
-  cashier: "Cashier",
   accountant: "Accountant",
+  accounts_team: "Account's Team",
+  audit: "Audit",
+  finance_controller: "Finance Controller",
+  ceo: "CEO",
 };
+
+/** The role's home URL path (with leading slash). Use this instead of inline
+ * ternaries — single source of truth, prevents Phase 1.5-style 404s. */
+export function roleHomeFor(role: Role | undefined | null): string {
+  return role ? ROLE_HOME[role] : "/";
+}
+
+/** The role's URL segment WITHOUT the leading slash (for use inside template
+ * literals like `/${roleSegFor(user.role)}/projects/${id}`). */
+export function roleSegFor(role: Role | undefined | null): string {
+  if (!role) return "";
+  return ROLE_HOME[role].slice(1);
+}
 
 export const CATEGORIES = [
   "Local Line Production Services",

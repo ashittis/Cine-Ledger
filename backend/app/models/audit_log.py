@@ -17,6 +17,19 @@ class AuditLog(Base):
     entry_id: Mapped[str | None] = mapped_column(
         String, ForeignKey("entries.id", ondelete="SET NULL"), nullable=True, index=True
     )
+    # Same SET-NULL semantics for fund movements: the audit row survives deletion of the underlying release/request.
+    fund_release_id: Mapped[str | None] = mapped_column(
+        String, ForeignKey("fund_releases.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    fund_request_id: Mapped[str | None] = mapped_column(
+        String, ForeignKey("fund_requests.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    # Same pattern for Payment Requisitions (v4). One audit row per chain
+    # transition (raised / approved-by-step / returned / paid) carries pr_id
+    # so the PR's "Activity" tab can rebuild the history even after edits.
+    pr_id: Mapped[str | None] = mapped_column(
+        String, ForeignKey("payment_requisitions.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     user_id: Mapped[str] = mapped_column(String, ForeignKey("users.id"), nullable=False)
     action: Mapped[str] = mapped_column(Text, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)

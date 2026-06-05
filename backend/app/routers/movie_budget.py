@@ -30,7 +30,7 @@ router = APIRouter(tags=["movie-budget"])
 # Roles allowed to edit Movie Budget rows. Distinct from BUDGET_ROLES in
 # budget.py — Movie Budget is the producer's pre-shoot estimation, so
 # Accountant is read-only; Producer + Cashier + Admin can edit.
-_EDIT_ROLES = (Role.CASHIER, Role.PRODUCER, Role.ADMIN)
+_EDIT_ROLES = (Role.ACCOUNTANT, Role.PRODUCER, Role.ADMIN)
 
 
 # ── Helpers ──────────────────────────────────────────────────────────────

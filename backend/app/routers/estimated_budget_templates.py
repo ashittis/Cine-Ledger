@@ -38,7 +38,7 @@ router = APIRouter(tags=["estimated-budget-templates"])
 
 # Anyone can read templates and apply them; only Admin / Producer manage
 # the system list. Owner of a user template can edit / delete their own.
-_APPLY_ROLES = (Role.ADMIN, Role.PRODUCER, Role.ACCOUNTANT, Role.CASHIER)
+_APPLY_ROLES = (Role.ADMIN, Role.PRODUCER, Role.ACCOUNTS_TEAM, Role.ACCOUNTANT)
 
 
 @router.get("/estimated-budget-templates", response_model=list[EstimatedTemplateListItem])
@@ -66,7 +66,7 @@ async def get_template(
     tpl = await load_template_full(db, template_id)
     # Non-admins only see their own + system.
     if not tpl.is_system and tpl.owner_user_id != current_user.id and current_user.role not in (
-        Role.ADMIN, Role.PRODUCER, Role.ACCOUNTANT,
+        Role.ADMIN, Role.PRODUCER, Role.ACCOUNTS_TEAM,
     ):
         raise HTTPException(status_code=403, detail="Not accessible")
     return EstimatedTemplateOut.model_validate(tpl)
@@ -119,7 +119,7 @@ async def update_template(
     if tpl.is_system and current_user.role not in (Role.ADMIN, Role.PRODUCER):
         raise HTTPException(status_code=403, detail="System templates are admin-only")
     if not tpl.is_system and tpl.owner_user_id != current_user.id and current_user.role not in (
-        Role.ADMIN, Role.PRODUCER, Role.ACCOUNTANT,
+        Role.ADMIN, Role.PRODUCER, Role.ACCOUNTS_TEAM,
     ):
         raise HTTPException(status_code=403, detail="Not your template")
 

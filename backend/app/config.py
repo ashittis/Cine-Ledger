@@ -31,6 +31,10 @@ class Settings(BaseSettings):
     FRONTEND_URL: str = "http://localhost:5173"
     BACKEND_URL: str = "http://localhost:8000"
 
+    # Comma-separated list of additional allowed browser origins for CORS
+    # (e.g. "https://app.example.com,https://staging.example.com").
+    CORS_EXTRA_ORIGINS: str = ""
+
     class Config:
         env_file = ".env"
         env_file_encoding = "utf-8"

@@ -24,7 +24,7 @@ interface Project { id: string; name: string; code: string; budget_total?: numbe
 export function BudgetBreakdown() {
   const { user } = useAuth();
   const { projectId } = useParams() as { projectId: string };
-  const roleBase = user?.role === "accountant" ? "/accountant" : "/cashier";
+  const roleBase = user?.role === "accounts_team" ? "/accounts-team" : "/accountant";
   const backHref = roleBase;
   const taxonomy = useProjectTaxonomy(projectId);
 
@@ -82,6 +82,11 @@ export function BudgetBreakdown() {
       compute: (r) => Number(r.budgeted_amount) },
     { key: "paid", header: "Paid", type: "computed", width: 140, format: fmt,
       compute: (r) => Number(r.paid_amount) },
+    // Cash Ledger spends — non-PR CASH-mode entries the Accountant typed
+    // against this line. Informational only (doesn't reduce budget).
+    { key: "float_spends", header: "Float spends (info)", type: "computed", width: 160, format: fmt,
+      cellClass: "text-muted-foreground italic",
+      compute: (r) => Number((r as BudgetLine & { float_spend_amount?: number }).float_spend_amount ?? 0) },
     { key: "balance", header: "Balance", type: "computed", width: 150, format: fmt,
       cellClass: "bg-[#eef2ff] font-semibold",
       compute: (r) => Number(r.balance) },

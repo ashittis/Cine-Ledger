@@ -37,7 +37,7 @@ export function ShootSchedulePage() {
   const { projectId, scheduleId } = useParams() as {
     projectId: string; scheduleId: string;
   };
-  const roleSeg = user?.role === "accountant" ? "accountant" : "cashier";
+  const roleSeg = user?.role === "accounts_team" ? "accounts-team" : "accountant";
   const backHref = `/${roleSeg}/projects/${projectId}/daily-budget`;
   const canEditSchedule = !!user && SCHEDULE_EDIT_ROLES.has(user.role);
 
@@ -269,7 +269,7 @@ export function ShootSchedulePage() {
         open={newScheduleOpen}
         onClose={() => setNewScheduleOpen(false)}
         projectId={projectId}
-        roleSeg={roleSeg as "cashier" | "accountant"}
+        roleSeg={roleSeg as "accountant" | "accounts_team"}
       />
 
       <Dialog open={renameOpen} onOpenChange={(o) => !o && setRenameOpen(false)}>

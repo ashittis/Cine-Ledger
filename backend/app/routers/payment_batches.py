@@ -22,7 +22,7 @@ from app.schemas.payment_batch import (
 
 router = APIRouter(tags=["payment_batches"])
 
-_BATCH_ROLES = (Role.ACCOUNTANT, Role.ADMIN)
+_BATCH_ROLES = (Role.ACCOUNTS_TEAM, Role.ADMIN)
 _Z = Decimal("0.00")
 
 

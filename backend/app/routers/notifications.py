@@ -29,6 +29,7 @@ async def list_notifications(
             message=n.message,
             is_read=n.is_read,
             entry_id=n.entry_id,
+            pr_id=n.pr_id,
             created_at=n.created_at,
         )
         for n in notifications

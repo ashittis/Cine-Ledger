@@ -14,6 +14,8 @@ import { Badge } from "@/app/components/ui/badge";
 import { api } from "@/app/lib/api";
 import { formatDateTime } from "@/app/lib/formatters";
 import { useNotifications } from "@/app/hooks/useNotifications";
+import { useAuth } from "@/app/context/AuthContext";
+import { roleSegFor } from "@/app/lib/constants";
 
 interface Notification {
   id: string;
@@ -21,6 +23,7 @@ interface Notification {
   message: string;
   is_read: boolean;
   entry_id: string | null;
+  pr_id: string | null;
   created_at: string;
 }
 
@@ -45,6 +48,7 @@ export function NotificationPanel({
   onClose: () => void;
 }) {
   const router = useRouter();
+  const { user } = useAuth();
   const { markAllRead } = useNotifications();
   const [notifications, setNotifications] = useState<Notification[]>([]);
 
@@ -67,6 +71,14 @@ export function NotificationPanel({
       setNotifications((prev) =>
         prev.map((x) => (x.id === n.id ? { ...x, is_read: true } : x))
       );
+    }
+    // PR-* notifications take priority — they're the v4 chain-coordination
+    // events the recipient cares about most.
+    if (n.pr_id) {
+      onClose();
+      const roleSeg = roleSegFor(user?.role);
+      router.push(`/${roleSeg}/pr/${n.pr_id}`);
+      return;
     }
     if (n.entry_id) {
       onClose();

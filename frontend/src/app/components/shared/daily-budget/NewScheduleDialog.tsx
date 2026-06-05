@@ -18,8 +18,8 @@ interface Props {
   open: boolean;
   onClose: () => void;
   projectId: string;
-  /** "cashier" or "accountant" — used to build the per-role route prefix. */
-  roleSeg: "cashier" | "accountant";
+  /** "accountant" or "accounts-team" — used to build the per-role route prefix. */
+  roleSeg: "accountant" | "accounts_team";
   /** Optional: called after creation (e.g. so a list page can refresh). */
   onCreated?: () => void;
 }

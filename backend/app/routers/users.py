@@ -19,8 +19,11 @@ ROLE_LABELS = {
     "admin": "Admin",
     "producer": "Producer",
     "executive_producer": "Executive Producer",
-    "cashier": "Cashier",
-    "accountant": "Accountant",
+    "accountant": "Accountant",            # was "cashier" pre-v4
+    "accounts_team": "Account's Team",      # was "accountant" pre-v4
+    "audit": "Audit",                       # NEW
+    "finance_controller": "Finance Controller",  # NEW
+    "ceo": "CEO",                           # NEW
 }
 
 

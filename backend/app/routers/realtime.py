@@ -100,6 +100,54 @@ async def stream_entries(
     )
 
 
+@router.get("/{project_id}/requisitions/stream")
+async def stream_requisitions(
+    project_id: str,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user_via_query_or_header),
+):
+    """SSE channel for the v4 Payment Requisition chain. Every state change
+    on a PR in this project (raise / approve / return / mark-paid) broadcasts
+    here so role-specific inboxes refresh live."""
+    await assert_project_access(db, current_user, project_id)
+    topic = f"project:{project_id}:requisitions"
+    return StreamingResponse(
+        _event_stream(topic, request),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+            "Connection": "keep-alive",
+        },
+    )
+
+
+@router.get("/{project_id}/funds/stream")
+async def stream_funds(
+    project_id: str,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user_via_query_or_header),
+):
+    """SSE channel for Plane B cash movements (fund_releases + fund_requests).
+
+    Distinct from the entries channel: budget aggregations live on `entries`,
+    cash ledger lives on `funds`. Cashier sees only their own project access;
+    accountant/admin/producer/EP see everything in the project."""
+    await assert_project_access(db, current_user, project_id)
+    topic = f"project:{project_id}:funds"
+    return StreamingResponse(
+        _event_stream(topic, request),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+            "Connection": "keep-alive",
+        },
+    )
+
+
 @router.get("/{project_id}/estimated-budget/stream")
 async def stream_estimated_budget(
     project_id: str,

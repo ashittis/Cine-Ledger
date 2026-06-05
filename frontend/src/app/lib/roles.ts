@@ -15,12 +15,14 @@ export const SCHEDULE_EDIT_ROLES: ReadonlySet<string> = new Set([
 
 /** Edit Estimated Budget rows. Cashier joins per spec §14. */
 export const ESTIMATED_EDIT_ROLES: ReadonlySet<string> = new Set([
-  "admin", "producer", "accountant", "cashier",
+  "admin", "producer", "accounts_team",
+  "accountant",
 ]);
 
 /** Edit Daily Budget Sheet rows + Day Details. */
 export const SHEET_EDIT_ROLES: ReadonlySet<string> = new Set([
-  "admin", "producer", "accountant", "cashier",
+  "admin", "producer", "accounts_team",
+  "accountant",
 ]);
 
 /** Override locked / submitted daily rows with a recorded reason. */

@@ -33,6 +33,18 @@ class ProjectOut(BaseModel):
     created_at: datetime
     total_spent: Decimal = Decimal(0)
     entry_count: int = 0
+    # Plane B (cash position) — distinct from total_spent / budget_remaining.
+    # NEVER fold these into burn % or any budget aggregation: they live in a
+    # separate plane. See app.services.entry_math + app.services.cash_math.
+    #
+    # v2 (2026-06-03): gross / returned / net_advance kept distinct so a return
+    # doesn't silently shrink "released". cash_in_hand uses CASH-mode entries
+    # only — a bank transfer counts in total_spent (budget) but NOT in cash_spent.
+    gross_released: Decimal = Decimal(0)   # Σ release rows
+    total_returned: Decimal = Decimal(0)   # Σ return rows
+    net_advance:    Decimal = Decimal(0)   # gross_released − total_returned
+    cash_spent:     Decimal = Decimal(0)   # CASH-mode entries only
+    cash_in_hand:   Decimal = Decimal(0)   # net_advance − cash_spent
     extra_columns: list[dict] = []
     custom_taxonomy: dict = {}
     locations: list[dict] = []

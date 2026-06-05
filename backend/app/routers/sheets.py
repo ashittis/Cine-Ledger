@@ -17,7 +17,7 @@ router = APIRouter(prefix="/projects", tags=["sheets"])
 
 
 async def _assert_access(db: AsyncSession, current_user: User, project_id: str):
-    if current_user.role in [Role.ADMIN, Role.PRODUCER, Role.ACCOUNTANT]:
+    if current_user.role in [Role.ADMIN, Role.PRODUCER, Role.ACCOUNTS_TEAM]:
         return
     result = await db.execute(
         select(ProjectAssignment)

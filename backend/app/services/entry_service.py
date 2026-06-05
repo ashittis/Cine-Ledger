@@ -34,9 +34,26 @@ async def _notify_users(db: AsyncSession, recipient_ids: list[str], actor_id: st
             ))
 
 
-async def _get_accountant_ids(db: AsyncSession) -> list[str]:
+async def _get_accounts_team_ids(db: AsyncSession) -> list[str]:
+    """All active Account's Team members (company-wide HO finance verifiers).
+    These are the recipients of entry-submitted + fund-requested notifications."""
     result = await db.execute(
         select(User.id)
+        .where(User.role == Role.ACCOUNTS_TEAM)
+        .where(User.is_active == True)
+        .where(User.deleted_at.is_(None))
+    )
+    return [row[0] for row in result.fetchall()]
+
+
+async def _get_accountants_for_project(db: AsyncSession, project_id: str) -> list[str]:
+    """All active per-project Accountants for a given project (the new v4
+    per-project role; was 'cashier' pre-v4). Used by notifications targeted
+    at the person who PREPARED a PR — e.g. PR returned-with-reason."""
+    result = await db.execute(
+        select(User.id)
+        .join(ProjectAssignment, ProjectAssignment.user_id == User.id)
+        .where(ProjectAssignment.project_id == project_id)
         .where(User.role == Role.ACCOUNTANT)
         .where(User.is_active == True)
         .where(User.deleted_at.is_(None))
@@ -60,6 +77,37 @@ async def _get_producer_ids(db: AsyncSession) -> list[str]:
     result = await db.execute(
         select(User.id)
         .where(User.role == Role.PRODUCER)
+        .where(User.is_active == True)
+        .where(User.deleted_at.is_(None))
+    )
+    return [row[0] for row in result.fetchall()]
+
+
+async def _get_users_by_role(db: AsyncSession, role: Role) -> list[str]:
+    """Generic company-wide fanout helper — used by the PR chain to notify
+    AUDIT / FINANCE_CONTROLLER / CEO / PRODUCER step recipients. For
+    per-project roles (Accountant, Accounts Team, EP), use the existing
+    project-scoped helpers in this module."""
+    result = await db.execute(
+        select(User.id)
+        .where(User.role == role)
+        .where(User.is_active == True)
+        .where(User.deleted_at.is_(None))
+    )
+    return [row[0] for row in result.fetchall()]
+
+
+async def _get_users_by_role_for_project(
+    db: AsyncSession, role: Role, project_id: str,
+) -> list[str]:
+    """Per-project fanout helper — joins on ProjectAssignment. Used for
+    chain steps where the role is per-project (ACCOUNTANT, ACCOUNTS_TEAM,
+    EXECUTIVE_PRODUCER, per D2 of the v4 plan)."""
+    result = await db.execute(
+        select(User.id)
+        .join(ProjectAssignment, ProjectAssignment.user_id == User.id)
+        .where(ProjectAssignment.project_id == project_id)
+        .where(User.role == role)
         .where(User.is_active == True)
         .where(User.deleted_at.is_(None))
     )
@@ -125,7 +173,7 @@ async def submit_entry(db: AsyncSession, entry: Entry, user: User) -> Entry:
     entry.flag_note = None
     await _add_audit(db, entry.id, user.id, "Submitted for review")
 
-    accountant_ids = await _get_accountant_ids(db)
+    accountant_ids = await _get_accounts_team_ids(db)
     await _notify_users(db, accountant_ids, user.id, NotificationType.ENTRY_SUBMITTED,
                         entry.id, f"New entry submitted: {entry.description[:60]} — ₹{entry.amount_to_be_paid}")
 
@@ -135,10 +183,10 @@ async def submit_entry(db: AsyncSession, entry: Entry, user: User) -> Entry:
 
 
 async def approve_entry(db: AsyncSession, entry: Entry, user: User) -> Entry:
-    # Accept Pending or Under Review. Historically only the cashier could
-    # transition pending → under_review (via /submit); we now let the
-    # accountant approve straight from pending so cashier raises that never
-    # got explicitly submitted aren't stuck. Audit captures the leap.
+    # Accept Pending or Under Review. Historically only the per-project
+    # Accountant could transition pending → under_review (via /submit); we
+    # let the Account's Team approve straight from pending so entries that
+    # were never explicitly submitted aren't stuck. Audit captures the leap.
     await _lock_and_require_status_in(
         db, entry,
         [EntryStatus.PENDING, EntryStatus.UNDER_REVIEW],
@@ -153,7 +201,7 @@ async def approve_entry(db: AsyncSession, entry: Entry, user: User) -> Entry:
     entry.reviewed_at = datetime.utcnow()
     await _add_audit(
         db, entry.id, user.id,
-        "Approved (from pending — accountant short-circuit)" if was_pending else "Approved",
+        "Approved (from pending — Account's Team short-circuit)" if was_pending else "Approved",
     )
 
     ep_ids = await _get_ep_ids_for_project(db, entry.project_id)

@@ -1,7 +1,13 @@
 """Shared project-access authorization helper.
 
-Admin / Producer / Accountant are global stakeholders (see projects.list_projects).
-Everyone else must have an explicit ProjectAssignment row for the project.
+Per D2 (v4 redesign): company-wide stakeholders see every project without a
+ProjectAssignment row. Per-project roles (Accountant, Executive Producer)
+need an explicit ProjectAssignment.
+
+v4 follow-up: Account's Team moved from per-project to company-wide. The
+production-house mental model is "AT is HO finance — one team for every
+project". This aligns with the fund-ledger endpoints which already gate on
+`require_roles(Role.ACCOUNTS_TEAM, Role.ADMIN)` without per-project checks.
 """
 from fastapi import HTTPException
 from sqlalchemy import select
@@ -9,7 +15,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.user import User, Role, ProjectAssignment
 
-GLOBAL_ROLES = (Role.ADMIN, Role.PRODUCER, Role.ACCOUNTANT)
+# Company-wide roles can access any project (no assignment row required).
+GLOBAL_ROLES = (
+    Role.ADMIN,
+    Role.PRODUCER,
+    Role.AUDIT,
+    Role.FINANCE_CONTROLLER,
+    Role.CEO,
+    Role.ACCOUNTS_TEAM,
+)
 
 
 async def assert_project_access(db: AsyncSession, current_user: User, project_id: str) -> None:

@@ -49,12 +49,17 @@ const STATUS_TINT: Record<string, string> = {
 interface Project {
   id: string; name: string; code: string;
   budget_total: number; total_spent: number; entry_count: number;
+  // Plane B — cash position fields (separate from Plane A budget figures).
+  // v2 cash-plane fields (see app/schemas/project.py).
+  gross_released?: number; total_returned?: number; net_advance?: number;
+  cash_spent?: number; cash_in_hand?: number;
 }
 interface DayEntry {
   id: string;
   project_id: string;
   category: string;
   department: string;
+  head_of_expense?: string | null;
   net_payable: number;
 }
 interface DayEntriesResponse { entries: DayEntry[]; total: number; total_net_payable: number }
@@ -116,15 +121,24 @@ export function ProducerDashboard() {
   const spentPct = totalBudget > 0 ? (totalSpent / totalBudget) * 100 : 0;
   const flaggedCount = entryStats.by_status.find((s) => s.status === "flagged")?.count ?? 0;
   const statusTotal = entryStats.by_status.reduce((s, r) => s + r.count, 0);
+  // Plane B portfolio aggregates. Kept as DISTINCT variables (not folded into
+  // totalSpent / totalBudget) — see app/services/entry_math.py for invariant.
+  // Plane B portfolio aggregates (v2). net_advance = gross_released − total_returned.
+  // cash_in_hand uses CASH-mode entries only — bank/UPI/cheque don't drain float.
+  const totalNetAdvance  = projects.reduce((s, p) => s + Number(p.net_advance ?? 0), 0);
+  const totalReturned    = projects.reduce((s, p) => s + Number(p.total_returned ?? 0), 0);
+  const totalCashInHand  = projects.reduce((s, p) => s + Number(p.cash_in_hand ?? 0), 0);
 
   const firstName = user?.name?.split(" ")[0] ?? "there";
   const hour = new Date().getHours();
   const greeting = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
 
   const dayByDept = useMemo(() => {
+    // D2 fallback (consistent across daily-activity + inventory + cash-ledger):
+    // department → head_of_expense → "Uncategorized". Never silently drop a row.
     const map: Record<string, number> = {};
     dayEntries.forEach((e) => {
-      const key = e.department || e.category || "Other";
+      const key = e.department || e.head_of_expense || e.category || "Uncategorized";
       map[key] = (map[key] || 0) + Number(e.net_payable);
     });
     return Object.entries(map)
@@ -337,6 +351,54 @@ export function ProducerDashboard() {
             </div>
           );
         })}
+      </div>
+
+      {/* Cash position — Plane B. Deliberately separated from the budget KPI
+         grid above with its own heading + muted background so a reader cannot
+         confuse a released-cash figure with a budget figure. These two tiles
+         are NEVER folded into burn % or Total Spent. */}
+      <div className="rounded-lg border border-dashed border-border bg-secondary/30 p-3">
+        <div className="flex items-center justify-between mb-2">
+          <p className="text-[10px] uppercase tracking-[0.06em] text-muted-foreground font-semibold">
+            Cash position (portfolio-wide)
+          </p>
+          <p className="text-[10px] text-muted-foreground italic">
+            Internal float between HO and cashiers — not part of budget burn.
+          </p>
+        </div>
+        <div className="grid grid-cols-2 gap-3">
+          <div className="bg-card border border-border rounded-md p-3">
+            <p className="text-[11px] uppercase tracking-[0.04em] text-muted-foreground font-medium">
+              Released to Cashiers
+            </p>
+            <p className="text-[20px] font-semibold font-mono tabular-nums tracking-[-0.02em] mt-1 text-foreground">
+              {formatINR(totalNetAdvance)}
+            </p>
+            <p className="text-[11px] text-muted-foreground mt-0.5">
+              net advance held by cashiers (release − returns)
+              {totalReturned > 0 && (
+                <>
+                  {" · "}
+                  <span className="font-mono">of which returned: {formatINR(totalReturned)}</span>
+                </>
+              )}
+            </p>
+          </div>
+          <div className="bg-card border border-border rounded-md p-3">
+            <p className="text-[11px] uppercase tracking-[0.04em] text-muted-foreground font-medium">
+              Cash in Hand
+            </p>
+            <p className={cn(
+              "text-[20px] font-semibold font-mono tabular-nums tracking-[-0.02em] mt-1",
+              totalCashInHand < 0 ? "text-danger" : "text-foreground",
+            )}>
+              {formatINR(totalCashInHand)}
+            </p>
+            <p className="text-[11px] text-muted-foreground mt-0.5">
+              float held by cashiers (released − spent)
+            </p>
+          </div>
+        </div>
       </div>
 
       {/* Status pipeline */}

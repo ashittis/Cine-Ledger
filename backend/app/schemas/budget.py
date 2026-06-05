@@ -123,6 +123,11 @@ class BudgetLineOut(_BudgetLineBase):
     id: str
     project_id: str
     paid_amount: Decimal = Decimal(0)
+    # Informational: Σ Cash Ledger spends (non-PR CASH-mode entries) tagged to
+    # this budget line. Does NOT count toward `paid_amount` or `balance` —
+    # those reflect PR-paid amounts only. Surfaced so the Budget Breakdown
+    # table can render a "Float spends" column alongside "Paid".
+    float_spend_amount: Decimal = Decimal(0)
     balance: Decimal = Decimal(0)
     entry_count: int = 0
     created_at: datetime

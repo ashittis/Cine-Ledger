@@ -7,11 +7,27 @@ from app.database import Base
 
 
 class Role(str, PyEnum):
+    """The 8-role re-addressing (v4) matches the production house's PR sheet
+    chain — Accountant → Audit → Executive Producer → Account's Team →
+    Finance Controller → CEO → Producer (Chairman slot).
+
+    The pre-v4 enum had CASHIER + ACCOUNTANT. The collision rename:
+        old CASHIER   → ACCOUNTANT (now per-project; the house's "Accountant")
+        old ACCOUNTANT → ACCOUNTS_TEAM (now per-project; HO finance verifiers)
+    Migration 0020_roles_v4 renames the DB enum values in the correct order.
+
+    Scope (D2):
+      - per-project (need ProjectAssignment): ACCOUNTANT, ACCOUNTS_TEAM, EXECUTIVE_PRODUCER
+      - company-wide (act across all projects): ADMIN, AUDIT, FINANCE_CONTROLLER, CEO, PRODUCER
+    """
     ADMIN = "admin"
     PRODUCER = "producer"
     EXECUTIVE_PRODUCER = "executive_producer"
-    CASHIER = "cashier"
-    ACCOUNTANT = "accountant"
+    ACCOUNTANT = "accountant"           # was CASHIER (renamed in 0020)
+    ACCOUNTS_TEAM = "accounts_team"     # was ACCOUNTANT (renamed in 0020)
+    AUDIT = "audit"                     # NEW
+    FINANCE_CONTROLLER = "finance_controller"  # NEW
+    CEO = "ceo"                         # NEW
 
 
 class InviteStatus(str, PyEnum):

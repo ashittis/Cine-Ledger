@@ -41,9 +41,14 @@ interface Entry {
   created_by_name: string;
   reviewed_at: string | null;
   submitted_at: string | null;
+  payment_req_no: number | null;
+  payment_req_id: string | null;
+  is_advance_breakdown: boolean;
   documents: { id: string; file_name: string; mime_type: string }[];
   audit_logs: { id: string; action: string; user_name: string; created_at: string }[];
 }
+
+interface PRStatusShape { id: string; pr_no: number; status: string; }
 
 const FieldRow = ({ label, value, mono }: { label: string; value: React.ReactNode; mono?: boolean }) => (
   <div className="flex items-start py-2 border-b border-gray-100 last:border-0">
@@ -61,13 +66,16 @@ export function EntryDetail() {
   const [entry, setEntry] = useState<Entry | null>(null);
   const [loading, setLoading] = useState(true);
   const [selectedDocId, setSelectedDocId] = useState<string | null>(null);
+  // v4 Phase 5: when this entry is a line item of a PR, fetch the parent PR
+  // status so we can render the immutability lock banner.
+  const [parentPR, setParentPR] = useState<PRStatusShape | null>(null);
 
-  // Accountants need Approve / Flag / Release Payment buttons, which only
-  // exist on the dedicated /accountant/entries/[id] page. Redirect them
+  // Account's Team needs Approve / Flag / Release Payment buttons, which only
+  // exist on the dedicated /accounts-team/entries/[id] page. Redirect them
   // before we even fetch — `replace` so back-navigation skips this page.
   useEffect(() => {
-    if (user?.role === "accountant" && entryId) {
-      router.replace(`/accountant/entries/${entryId}`);
+    if (user?.role === "accounts_team" && entryId) {
+      router.replace(`/accounts-team/entries/${entryId}`);
     }
   }, [user?.role, entryId, router]);
 
@@ -77,10 +85,19 @@ export function EntryDetail() {
       .then((data) => {
         setEntry(data);
         setSelectedDocId(data.documents[0]?.id ?? null);
+        if (data.payment_req_id) {
+          api.get<PRStatusShape>(`/payment-requisitions/${data.payment_req_id}`)
+            .then(setParentPR)
+            .catch(() => setParentPR(null));
+        }
       })
       .catch(() => router.back())
       .finally(() => setLoading(false));
   }, [entryId]);
+
+  // Backend serializes PRStatus by its lowercase `.value` ("paid"), not the
+  // Python enum NAME ("PAID"). Match the wire value.
+  const isLocked = parentPR?.status === "paid";
 
   const fmt = (n: number) =>
     new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" }).format(n);
@@ -111,6 +128,23 @@ export function EntryDetail() {
         {/* Left: Fact sheet */}
         <div className="w-1/2 border-r overflow-y-auto px-5 py-4">
           <h2 className="text-base font-semibold text-foreground mb-4">{entry.description}</h2>
+
+          {isLocked && parentPR && (
+            <div className="mb-4 p-3 bg-emerald-50 border border-emerald-200 rounded-lg text-sm text-emerald-800 flex items-center gap-2">
+              <FileText size={14} />
+              <div>
+                <strong>Locked.</strong> This entry is a line item of <span className="font-mono">PR-{String(parentPR.pr_no).padStart(3, "0")}</span>,
+                which has been marked paid — its rupee figures are now immutable.
+              </div>
+            </div>
+          )}
+
+          {entry.is_advance_breakdown && (
+            <div className="mb-4 p-3 bg-amber-50 border border-amber-200 rounded-lg text-sm text-amber-800">
+              <strong>Advance breakdown.</strong> This row is a department-wise reconciliation
+              of an earlier advance — it doesn&apos;t independently reduce the budget.
+            </div>
+          )}
 
           {entry.flag_note && (
             <div className="mb-4 p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700">

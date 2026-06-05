@@ -44,6 +44,11 @@ class EntryCreate(BaseModel):
     sub_head_of_expense: str | None = None
     particular_name: str | None = None
     budget_line_id: str | None = None
+    # v4 Phase 4 — advance reconciliation flag. Defaults False; only set True
+    # for department-wise breakdown rows of a prior ADVANCE PR (excluded from
+    # the budget spend aggregator).
+    is_advance_breakdown: bool = False
+    advance_pr_id: str | None = None
     extra: dict = {}
 
     @field_validator("vendor_name", "category", "description")
@@ -116,6 +121,8 @@ class EntryUpdate(BaseModel):
     sub_head_of_expense: str | None = None
     particular_name: str | None = None
     budget_line_id: str | None = None
+    is_advance_breakdown: bool | None = None
+    advance_pr_id: str | None = None
     extra: dict | None = None
 
     @field_validator("vendor_name", "category", "description")
@@ -219,6 +226,8 @@ class EntryOut(BaseModel):
     updated_at: datetime
     payment_batch_id: str | None = None
     payment_req_no: int | None = None
+    is_advance_breakdown: bool = False
+    advance_pr_id: str | None = None
     extra: dict = {}
     documents: list[DocumentOut] = []
     audit_logs: list[AuditLogOut] = []

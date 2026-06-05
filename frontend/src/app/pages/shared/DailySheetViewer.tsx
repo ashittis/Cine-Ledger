@@ -36,7 +36,7 @@ export function DailySheetViewer() {
   const [regenerating, setRegenerating] = useState(false);
   const [downloading, setDownloading] = useState(false);
 
-  const canRegenerate = user?.role === "admin" || user?.role === "accountant";
+  const canRegenerate = user?.role === "admin" || user?.role === "accounts_team";
 
   const handleDownload = async () => {
     if (!projectId || !sheetDate) return;

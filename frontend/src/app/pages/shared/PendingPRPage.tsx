@@ -25,7 +25,7 @@ import { useProjectStream } from "@/app/hooks/useProjectStream";
 export function PendingPRPage() {
   const { user } = useAuth();
   const { projectId } = useParams() as { projectId: string };
-  const backHref = user?.role === "accountant" ? "/accountant" : "/cashier";
+  const backHref = user?.role === "accounts_team" ? "/accounts-team" : "/accountant";
   const [rows, setRows] = useState<PendingPRAggregateRow[]>([]);
   const [loading, setLoading] = useState(false);
 
