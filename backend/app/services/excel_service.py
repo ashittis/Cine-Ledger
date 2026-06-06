@@ -37,16 +37,16 @@ STATUS_COLORS = {
 # (key, header label, width). `key` drives data mapping; "amount" keys are
 # rendered as INR currency and summed in the totals row. Column letters are
 # derived from position so the layout can be re-ordered safely.
-# Note: CGST + SGST + IGST are collapsed into a single "GST" money column
-# (gst_total_amount) to match the production house's paper format. The
-# right-hand "GST" column (gst_number) is the GST registration NUMBER,
-# a text field — having two columns named "GST" matches the sample.
+# Columns match the production-house Payment Requisition template: Party Name
+# (particular), the three GST components shown separately (CGST/SGST/IGST), a
+# manual Pending column, and a free-text Remarks column. The "GST NUMBER" column
+# (gst_number) is the GST registration NUMBER (text), distinct from the tax
+# amounts. The per-row Date column is intentionally NOT here — the date is shown
+# in the header block (Date / Raised row), matching the client template which
+# goes SR. no → Party Name directly.
 COLUMNS = [
     ("sr_no",            "SR. no",                  6),
-    # Per-row Date (replaces the old Party Name slot — the new Payment
-    # Requisition spreadsheet treats Date as a row-level field, defaulting
-    # to the picker but editable per row).
-    ("entry_date",       "Date",                   13),
+    ("particular_name",  "Party Name",             22),
     ("category",         "Head of Expenses",       24),
     ("description",      "Description",            38),
     ("budget_allocated", "Budget",                 14),
@@ -54,17 +54,21 @@ COLUMNS = [
     ("advance_paid",     "Advanced /Paid Till Date", 16),
     ("balance_amt_payable", "Balance Amt Payable", 16),
     ("amount_to_be_paid", "Amount to be paid now", 18),
-    ("gst_total_amount", "GST",                    13),
+    ("pending_amount",   "Pending Amount",         16),
+    ("cgst_amount",      "CGST",                   12),
+    ("sgst_amount",      "SGST",                   12),
+    ("igst_amount",      "IGST",                   12),
     ("tds_amount",       "TDS",                    11),
     ("net_payable",      "Net Payable",            14),
-    ("bank_account_name", "BENEFICIARY ACCOUNT",   22),
-    ("bank_account_number", "Account no",          18),
+    ("bank_account_name", "Beneficiary account name", 22),
+    ("bank_account_number", "Beneficiary Account number", 20),
     ("ifsc_code",        "IFSC code",              14),
     ("pan_number",       "PAN NO.",                14),
-    ("gst_number",       "GST",                    18),
+    ("gst_number",       "GST NUMBER",             18),
     ("bill_copy",        "BILL COPY",              14),
-    ("aadhar_gst_copy",  "ADHAR COPY/GST COPY",    20),
+    ("aadhar_gst_copy",  "ADHAR COPY/GST CERTIFICATE COPY", 24),
     ("agreement_copy",   "AGREEMENT COPY",         18),
+    ("remarks",          "REMARKS",                26),
 ]
 
 # Map per-row doc-type Excel column keys → DocumentType enum value used in
@@ -77,8 +81,8 @@ _DOC_COL_TO_TYPE = {
 
 AMOUNT_KEYS = {
     "budget_allocated", "total_bill_amount", "advance_paid", "balance_amt_payable",
-    "amount_to_be_paid",
-    "gst_total_amount",
+    "amount_to_be_paid", "pending_amount",
+    "cgst_amount", "sgst_amount", "igst_amount",
     "tds_amount", "net_payable",
 }
 INR_FMT = '[$₹-en-IN]#,##,##0.00'
@@ -144,8 +148,8 @@ def _build_workbook(
 
     # ── Header block (rows 1-4) — black bold against white, matches sample ──
     for row, text in [
-        (1, f"Company Name: {project.production_house_name}"),
-        (2, f"Movie Name :{project.name}"),
+        (1, f"Company Name: {project.production_house_name or 'Sri Venkateshwara Creations Pvt Ltd'}"),
+        (2, f"Movie Name :{project.code}"),
         (3, f"Payment Requisition No - {pr_display}"),
         (4, f"Date -   {sheet_date.strftime('%d-%m-%Y')}"),
     ]:
@@ -181,10 +185,9 @@ def _build_workbook(
     for sr, entry in enumerate(entries, start=1):
         rfont = Font(name="Calibri", size=10, color="000000")
         edocs = doc_map.get(entry.id, {})
-        gst_total = _entry_gst_total(entry)
         values = {
             "sr_no": sr,
-            "entry_date": entry.entry_date,  # openpyxl renders date objects natively
+            "particular_name": entry.particular_name or "",
             "category": entry.head_of_expense or entry.category,
             "description": entry.description,
             "budget_allocated": float(entry.budget_allocated or 0),
@@ -192,7 +195,10 @@ def _build_workbook(
             "advance_paid": float(entry.advance_paid or 0),
             "balance_amt_payable": float(entry.balance_amt_payable),
             "amount_to_be_paid": float(entry.amount_to_be_paid),
-            "gst_total_amount": float(gst_total),
+            "pending_amount": float(entry.pending_amount or 0),
+            "cgst_amount": float(entry.cgst_amount or 0),
+            "sgst_amount": float(entry.sgst_amount or 0),
+            "igst_amount": float(entry.igst_amount or 0),
             "tds_amount": float(entry.tds_amount or 0),
             "net_payable": float(entry.net_payable),
             "bank_account_name": entry.bank_account_name,
@@ -200,6 +206,7 @@ def _build_workbook(
             "ifsc_code": entry.ifsc_code,
             "pan_number": entry.pan_number,
             "gst_number": entry.gst_number,
+            "remarks": entry.remarks or "",
         }
         for key, _, _ in COLUMNS:
             cell = ws[f"{COL_LETTER[key]}{row_idx}"]
@@ -227,9 +234,6 @@ def _build_workbook(
                 cell.number_format = INR_FMT
                 cell.alignment = Alignment(horizontal="right", vertical="center")
             elif key == "sr_no":
-                cell.alignment = Alignment(horizontal="center", vertical="center")
-            elif key == "entry_date":
-                cell.number_format = "DD-MM-YYYY"
                 cell.alignment = Alignment(horizontal="center", vertical="center")
             else:
                 cell.alignment = Alignment(horizontal="left", vertical="center", wrap_text=True)
@@ -1722,8 +1726,8 @@ def build_pr_sheet_workbook_xlsx(
     raised_label = pr.raised_at.strftime("%d-%m-%Y") if pr.raised_at else "—"
     pr_type_label = "DAILY ADVANCE" if pr.pr_type == PRType.ADVANCE else "PAYMENT REQUISITION"
     header_rows = [
-        (1, f"Company Name: {project.production_house_name or '—'}"),
-        (2, f"Movie Name : {project.name}"),
+        (1, f"Company Name: {project.production_house_name or 'Sri Venkateshwara Creations Pvt Ltd'}"),
+        (2, f"Movie Name : {project.code}"),
         (3, f"{pr_type_label} No - {pr.pr_no:03d}"),
         (4, f"Raised - {raised_label}"),
         (5, f"Prepared by: {(pr.prepared_by.name if pr.prepared_by else '—')}"),
@@ -1781,10 +1785,9 @@ def build_pr_sheet_workbook_xlsx(
         entries = list(pr.line_items or [])
         for sr, entry in enumerate(entries, start=1):
             edocs = doc_map.get(entry.id, {})
-            gst_total = _entry_gst_total(entry)
             values = {
                 "sr_no": sr,
-                "entry_date": entry.entry_date,
+                "particular_name": entry.particular_name or "",
                 "category": entry.head_of_expense or entry.category,
                 "description": entry.description,
                 "budget_allocated": float(entry.budget_allocated or 0),
@@ -1792,7 +1795,10 @@ def build_pr_sheet_workbook_xlsx(
                 "advance_paid": float(entry.advance_paid or 0),
                 "balance_amt_payable": float(entry.balance_amt_payable),
                 "amount_to_be_paid": float(entry.amount_to_be_paid),
-                "gst_total_amount": float(gst_total),
+                "pending_amount": float(entry.pending_amount or 0),
+                "cgst_amount": float(entry.cgst_amount or 0),
+                "sgst_amount": float(entry.sgst_amount or 0),
+                "igst_amount": float(entry.igst_amount or 0),
                 "tds_amount": float(entry.tds_amount or 0),
                 "net_payable": float(entry.net_payable),
                 "bank_account_name": entry.bank_account_name,
@@ -1800,6 +1806,7 @@ def build_pr_sheet_workbook_xlsx(
                 "ifsc_code": entry.ifsc_code,
                 "pan_number": entry.pan_number,
                 "gst_number": entry.gst_number,
+                "remarks": entry.remarks or "",
             }
             for key, _, _ in COLUMNS:
                 cell = ws[f"{COL_LETTER[key]}{row_idx}"]
@@ -1825,9 +1832,6 @@ def build_pr_sheet_workbook_xlsx(
                     cell.number_format = INR_FMT
                     cell.alignment = Alignment(horizontal="right", vertical="center")
                 elif key == "sr_no":
-                    cell.alignment = Alignment(horizontal="center", vertical="center")
-                elif key == "entry_date":
-                    cell.number_format = "DD-MM-YYYY"
                     cell.alignment = Alignment(horizontal="center", vertical="center")
                 else:
                     cell.alignment = Alignment(horizontal="left", vertical="center", wrap_text=True)

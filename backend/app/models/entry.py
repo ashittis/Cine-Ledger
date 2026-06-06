@@ -125,6 +125,9 @@ class Entry(Base):
     igst_rate:   Mapped[Decimal] = mapped_column(Numeric(5, 2), default=0, nullable=False)
     igst_amount: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=0, nullable=False)
     tds_rate: Mapped[Decimal] = mapped_column(Numeric(5, 2), default=0, nullable=False)
+    # Manual "Pending" amount the accountant fills in on the PR sheet (the
+    # production-house template column; not derived from other fields).
+    pending_amount: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=0, nullable=False, server_default="0")
 
     # Excel columns L-R (banking / compliance)
     bank_account_name: Mapped[str] = mapped_column(String(300), default="", nullable=False)
@@ -132,6 +135,8 @@ class Entry(Base):
     ifsc_code: Mapped[str] = mapped_column(String(20), default="", nullable=False)
     pan_number: Mapped[str] = mapped_column(String(20), default="", nullable=False)
     gst_number: Mapped[str] = mapped_column(String(20), default="", nullable=False)
+    # Free-text "Remarks" column from the production-house PR template.
+    remarks: Mapped[str] = mapped_column(Text, default="", nullable=False, server_default="")
     has_bill_copy: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     has_aadhar_gst_copy: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     has_agreement_copy: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)

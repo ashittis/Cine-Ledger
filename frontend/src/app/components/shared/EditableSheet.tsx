@@ -40,7 +40,7 @@ export interface SheetColumn<R> {
   formula?: string;
   format?: (v: number | null) => React.ReactNode;
   cellClass?: string | ((row: R) => string);
-  render?: (row: R) => React.ReactNode;
+  render?: (row: R, rowIndex?: number) => React.ReactNode;
   /** Override the default edit control. Used by `select` columns that want a
    * richer dropdown (e.g. the project-scoped taxonomy picker). The render fn
    * is responsible for calling `onChange(next)` to persist the value. */
@@ -728,7 +728,7 @@ function EditableSheetInner<R extends Record<string, any>>(
                     ) : null;
 
                     if (c.type === "action") {
-                      return <td key={c.key} data-cell data-ri={ri} className={base}>{c.render?.(row)}</td>;
+                      return <td key={c.key} data-cell data-ri={ri} className={base}>{c.render?.(row, ri)}</td>;
                     }
 
                     if (c.type === "date") {

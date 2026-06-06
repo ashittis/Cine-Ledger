@@ -152,6 +152,22 @@ const blankRow = (head: string = ""): BudgetRow => ({
   color_class: null, note: null,
 });
 
+// Cluster rows by Head → Sub-Head → Particular (draft rows with no head sink to
+// the bottom). Applied only on an explicit "Save all" so editing never reorders
+// rows live.
+function sortRows(rows: BudgetRow[]): BudgetRow[] {
+  return rows.slice().sort((a, b) => {
+    const aDraft = !a.id && !a.head_of_expense;
+    const bDraft = !b.id && !b.head_of_expense;
+    if (aDraft !== bDraft) return aDraft ? 1 : -1;
+    return (
+      a.head_of_expense.localeCompare(b.head_of_expense) ||
+      a.sub_head_of_expense.localeCompare(b.sub_head_of_expense) ||
+      a.particular_name.localeCompare(b.particular_name)
+    );
+  });
+}
+
 export function MovieBudgetPage() {
   const { user } = useAuth();
   const confirm = useConfirm();
@@ -221,6 +237,14 @@ export function MovieBudgetPage() {
     };
     if (touched.has("budgeted_amount")) {
       body.budgeted_amount = num(r.budgeted_amount);
+    }
+    // Identity fields (Head / Sub-Head / Party Name) are editable on saved rows,
+    // but only persist them as a COMPLETE set so auto-save never writes a
+    // transient blank mid-edit (Head change clears Sub before it's re-picked).
+    if (r.head_of_expense && r.sub_head_of_expense && r.particular_name.trim()) {
+      body.head_of_expense = r.head_of_expense;
+      body.sub_head_of_expense = r.sub_head_of_expense;
+      body.particular_name = r.particular_name.trim();
     }
     return body;
   };
@@ -450,6 +474,9 @@ export function MovieBudgetPage() {
         }
       }
       await autosave.flushAll();
+      // Regroup into departments now that everything is persisted (deferred from
+      // edit time so rows don't jump while typing).
+      setAllRows((prev) => sortRows(prev));
       toast.success("All changes saved");
     } catch (e) {
       const msg = e instanceof Error ? e.message : "Save failed";
@@ -459,25 +486,14 @@ export function MovieBudgetPage() {
     }
   };
 
-  // ── Sort rows by Head → Sub-Head → Particular so saved rows cluster.
-  // Draft rows (no id, no head) sink to the bottom so they don't shuffle as
-  // the user types Head/Sub-Head into them.
-  const sortedRows = useMemo(() => {
-    const sorted = allRows.slice().sort((a, b) => {
-      const aDraft = !a.id && !a.head_of_expense;
-      const bDraft = !b.id && !b.head_of_expense;
-      if (aDraft !== bDraft) return aDraft ? 1 : -1;
-      return (
-        a.head_of_expense.localeCompare(b.head_of_expense) ||
-        a.sub_head_of_expense.localeCompare(b.sub_head_of_expense) ||
-        a.particular_name.localeCompare(b.particular_name)
-      );
-    });
-    if (collapsedHeads.size === 0) return sorted;
-    // Drop rows whose head is collapsed. EditableSheet's sectionOf will still
-    // emit a section bar for the head when the next visible row shows it; for
-    // fully collapsed heads we lose the bar — minor UX trade-off in v1.
-    return sorted.filter((r) => !collapsedHeads.has(r.head_of_expense));
+  // Rows are displayed in their CURRENT order (no live re-sort) so editing a
+  // Head/Sub-Head never makes the row jump into its department group mid-typing.
+  // Regrouping happens only on an explicit "Save all" (see flushAndSave) and on
+  // reload (the API returns lines pre-sorted by head→sub→particular). Here we
+  // only drop rows whose head is collapsed.
+  const displayRows = useMemo(() => {
+    if (collapsedHeads.size === 0) return allRows;
+    return allRows.filter((r) => !collapsedHeads.has(r.head_of_expense));
   }, [allRows, collapsedHeads]);
 
   // ── Excel import: pick file → preview → commit ──────────────────────────
@@ -546,9 +562,7 @@ export function MovieBudgetPage() {
     {
       key: "head_of_expense", header: "Head of Expense", type: "select", width: 200,
       placeholder: "Select head…",
-      options: () => taxonomy.heads,
-      locked: (r) => !!r.id,
-      cellClass: "font-semibold",
+      options: () => taxonomy.heads,      cellClass: "font-semibold",
       renderEdit: (row, value, onChange) => (
         <TaxonomyDropdown
           bare
@@ -565,9 +579,7 @@ export function MovieBudgetPage() {
     {
       key: "sub_head_of_expense", header: "Sub Head of Expense", type: "select", width: 200,
       placeholder: "Select sub-head…",
-      options: (r) => taxonomy.getSubheads(r.head_of_expense),
-      locked: (r) => !!r.id,
-      cellClass: "font-medium",
+      options: (r) => taxonomy.getSubheads(r.head_of_expense),      cellClass: "font-medium",
       renderEdit: (row, value, onChange) => (
         <TaxonomyDropdown
           bare
@@ -587,9 +599,7 @@ export function MovieBudgetPage() {
     },
     {
       key: "particular_name", header: "Particular", type: "text", width: 220,
-      placeholder: "e.g. artist / vendor name",
-      locked: (r) => !!r.id,
-      cellClass: "font-semibold",
+      placeholder: "e.g. artist / vendor name",      cellClass: "font-semibold",
     },
     {
       key: "vendor_name", header: "Vendor / Party", type: "text", width: 180,
@@ -767,7 +777,7 @@ export function MovieBudgetPage() {
               <div className="flex-1 min-h-[60vh]">
                 <EditableSheet<BudgetRow>
                   columns={wrappedColumns}
-                  rows={sortedRows}
+                  rows={displayRows}
                   rowKey={(r) => r._key}
                   onCellChange={onCellChange}
                   sectionOf={(r) => r.head_of_expense || "—"}

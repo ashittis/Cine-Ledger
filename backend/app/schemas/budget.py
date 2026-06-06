@@ -94,6 +94,10 @@ class BudgetBulkCreate(BaseModel):
 
 
 class BudgetLineUpdate(BaseModel):
+    # Identity fields are editable on saved lines. head/sub are validated as a
+    # pair in the router (only when both are provided).
+    head_of_expense: str | None = None
+    sub_head_of_expense: str | None = None
     particular_name: str | None = None
     unit: str | None = None
     no_of_units: Decimal | None = None

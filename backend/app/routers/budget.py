@@ -380,6 +380,17 @@ async def update_budget_line(
 ):
     line = await _load_line(db, line_id, current_user)
     patch = body.model_dump(exclude_none=True)
+    # Head/Sub-Head are editable on saved lines. When both are supplied (the
+    # frontend only sends them together), validate the pair just like create.
+    if "head_of_expense" in patch and "sub_head_of_expense" in patch:
+        project_custom = (await db.execute(
+            select(Project.custom_taxonomy).where(Project.id == line.project_id)
+        )).scalar_one_or_none()
+        if not merged_pair_valid(project_custom, patch["head_of_expense"], patch["sub_head_of_expense"]):
+            raise HTTPException(
+                status_code=400,
+                detail="Invalid head/sub-head pair — add it to this project's custom taxonomy first",
+            )
     # If caller is updating any decomposition field but NOT explicitly
     # setting budgeted_amount, re-derive Amount from the resulting
     # (no_of_units × qty × rate). Explicit budgeted_amount still wins.

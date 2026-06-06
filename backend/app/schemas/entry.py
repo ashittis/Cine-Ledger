@@ -8,6 +8,7 @@ _NONNEG = (
     "budget_allocated", "advance_paid", "amount_to_be_paid",
     "gst_amount", "tds_amount",
     "cgst_amount", "sgst_amount", "igst_amount",
+    "pending_amount",
 )
 _RATES = ("cgst_rate", "sgst_rate", "igst_rate", "tds_rate")
 
@@ -31,11 +32,13 @@ class EntryCreate(BaseModel):
     igst_rate: Decimal = Decimal(0)
     igst_amount: Decimal = Decimal(0)
     tds_rate: Decimal = Decimal(0)
+    pending_amount: Decimal = Decimal(0)
     bank_account_name: str = ""
     bank_account_number: str = ""
     ifsc_code: str = ""
     pan_number: str = ""
     gst_number: str = ""
+    remarks: str = ""
     has_bill_copy: bool = False
     has_aadhar_gst_copy: bool = False
     has_agreement_copy: bool = False
@@ -108,11 +111,13 @@ class EntryUpdate(BaseModel):
     igst_rate: Decimal | None = None
     igst_amount: Decimal | None = None
     tds_rate: Decimal | None = None
+    pending_amount: Decimal | None = None
     bank_account_name: str | None = None
     bank_account_number: str | None = None
     ifsc_code: str | None = None
     pan_number: str | None = None
     gst_number: str | None = None
+    remarks: str | None = None
     has_bill_copy: bool | None = None
     has_aadhar_gst_copy: bool | None = None
     has_agreement_copy: bool | None = None
@@ -205,12 +210,14 @@ class EntryOut(BaseModel):
     igst_rate: Decimal = Decimal(0)
     igst_amount: Decimal = Decimal(0)
     tds_rate: Decimal = Decimal(0)
+    pending_amount: Decimal = Decimal(0)
     net_payable: Decimal
     bank_account_name: str
     bank_account_number: str
     ifsc_code: str
     pan_number: str
     gst_number: str
+    remarks: str = ""
     has_bill_copy: bool
     has_aadhar_gst_copy: bool
     has_agreement_copy: bool
