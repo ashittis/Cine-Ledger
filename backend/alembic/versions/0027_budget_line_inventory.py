@@ -27,12 +27,15 @@ def upgrade() -> None:
     op.add_column("budget_lines", sa.Column("kind", sa.String(20), nullable=False, server_default="vendor"))
     op.create_index("ix_budget_lines_kind", "budget_lines", ["kind"])
 
-    # Recreate the partial unique index to include kind.
+    # Recreate the partial unique index to include kind. Partial on
+    # deleted_at IS NULL so soft-deleted rows don't block re-creating a
+    # particular with the same name (and don't trip this CREATE on existing
+    # soft-deleted duplicates).
     op.execute("DROP INDEX IF EXISTS uq_budget_line_particular_location")
     op.execute(
         "CREATE UNIQUE INDEX uq_budget_line_particular_location ON budget_lines "
         "(project_id, head_of_expense, sub_head_of_expense, particular_name, "
-        "COALESCE(location, ''), kind)"
+        "COALESCE(location, ''), kind) WHERE deleted_at IS NULL"
     )
 
 
@@ -41,7 +44,7 @@ def downgrade() -> None:
     op.execute(
         "CREATE UNIQUE INDEX uq_budget_line_particular_location ON budget_lines "
         "(project_id, head_of_expense, sub_head_of_expense, particular_name, "
-        "COALESCE(location, ''))"
+        "COALESCE(location, '')) WHERE deleted_at IS NULL"
     )
     op.drop_index("ix_budget_lines_kind", table_name="budget_lines")
     op.drop_column("budget_lines", "kind")
