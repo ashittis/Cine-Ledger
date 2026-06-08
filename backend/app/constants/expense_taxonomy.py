@@ -86,6 +86,7 @@ SUBHEADS: dict[str, list[str]] = {
         "MESS BILL",
         "MOVIE INSURANCE",
         "OFFICE EXPENSES",
+        "OFFICE PURCHASE",
         "ONLINE EDITOR PAYMENT",
         "PICTURE VEHICLES HIRE",
         "PICTURE VEHICLES DRIVER BATTAS",

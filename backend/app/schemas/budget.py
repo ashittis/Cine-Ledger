@@ -27,6 +27,14 @@ class _BudgetLineBase(BaseModel):
     ifsc_code: str = ""
     # Vendor-registration free-text field (e.g. "Linked" / "Not linked").
     pan_aadhar_link_status: str = ""
+    contact_number: str = ""
+    email: str = ""
+    hsn_code: str = ""
+    aadhar_number: str = ""
+    cgst_rate: Decimal = Decimal(0)
+    sgst_rate: Decimal = Decimal(0)
+    igst_rate: Decimal = Decimal(0)
+    kind: str = "vendor"
     extra: dict = {}
     # UX parity with movie_budget_rows.
     color_class: str | None = None
@@ -114,6 +122,14 @@ class BudgetLineUpdate(BaseModel):
     bank_account_number: str | None = None
     ifsc_code: str | None = None
     pan_aadhar_link_status: str | None = None
+    contact_number: str | None = None
+    email: str | None = None
+    hsn_code: str | None = None
+    aadhar_number: str | None = None
+    cgst_rate: Decimal | None = None
+    sgst_rate: Decimal | None = None
+    igst_rate: Decimal | None = None
+    kind: str | None = None
     extra: dict | None = None
     color_class: str | None = None
     note: str | None = None

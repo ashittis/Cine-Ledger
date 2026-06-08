@@ -163,6 +163,7 @@ async def list_budget_lines(
     head: str | None = Query(None),
     sub_head: str | None = Query(None),
     location: str | None = Query(None, description="Filter by location; use '__none__' for lines with no location"),
+    kind: str | None = Query(None, description="Registry filter: 'vendor' | 'inventory' (omit for all)"),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_roles(*Role)),
 ):
@@ -173,6 +174,8 @@ async def list_budget_lines(
         .where(BudgetLine.project_id == project_id)
         .where(BudgetLine.deleted_at.is_(None))
     )
+    if kind:
+        q = q.where(BudgetLine.kind == kind)
     if head:
         q = q.where(BudgetLine.head_of_expense == head)
     if sub_head:

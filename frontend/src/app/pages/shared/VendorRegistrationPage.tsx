@@ -12,11 +12,14 @@ import { EditableSheet, type SheetColumn } from "@/app/components/shared/Editabl
 import { TaxonomyDropdown } from "@/app/components/shared/TaxonomyDropdown";
 import { DocumentViewer } from "@/app/components/shared/DocumentViewer";
 import { Dialog, DialogContent, DialogTitle } from "@/app/components/ui/dialog";
+import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/app/components/ui/tabs";
 import { Button } from "@/app/components/ui/button";
 import { toast } from "sonner";
-import { Plus, Save, Trash2, Upload, Loader2, FileText, X } from "lucide-react";
+import { Plus, Save, Trash2, Upload, Loader2, FileText, X, UserPlus } from "lucide-react";
 
 const num = (v: unknown) => (v === null || v === undefined || v === "" ? 0 : Number(v) || 0);
+
+const LINK_OPTIONS = ["Linked", "Not Linked"];
 
 interface VendorDoc { id: string; doc_type: string; file_name: string }
 
@@ -33,6 +36,9 @@ interface BudgetLineApi {
   bank_account_number: string;
   ifsc_code: string;
   pan_aadhar_link_status?: string;
+  contact_number?: string;
+  email?: string;
+  hsn_code?: string;
   documents?: VendorDoc[];
 }
 
@@ -49,6 +55,9 @@ interface VendorRow {
   pan_number: string;
   gst_number: string;
   pan_aadhar_link_status: string;
+  contact_number: string;
+  email: string;
+  hsn_code: string;
   documents: VendorDoc[];
 }
 
@@ -67,6 +76,9 @@ const fromLine = (l: BudgetLineApi): VendorRow => ({
   pan_number: l.pan_number || "",
   gst_number: l.gst_number || "",
   pan_aadhar_link_status: l.pan_aadhar_link_status || "",
+  contact_number: l.contact_number || "",
+  email: l.email || "",
+  hsn_code: l.hsn_code || "",
   documents: Array.isArray(l.documents) ? l.documents : [],
 });
 
@@ -76,13 +88,31 @@ const blankRow = (): VendorRow => ({
   budgeted_amount: null,
   bank_account_name: "", bank_account_number: "", ifsc_code: "",
   pan_number: "", gst_number: "", pan_aadhar_link_status: "",
+  contact_number: "", email: "", hsn_code: "",
   documents: [],
 });
 
-const DOC_COLS: { docType: string; label: string }[] = [
-  { docType: "aadhar_gst_copy", label: "Aadhar/GST Copy" },
-  { docType: "agreement_copy", label: "Agreement Copy" },
-];
+const buildBody = (r: VendorRow): Record<string, unknown> => ({
+  kind: "vendor",
+  head_of_expense: r.head_of_expense,
+  sub_head_of_expense: r.sub_head_of_expense,
+  particular_name: r.particular_name.trim(),
+  // Keep the legacy vendor_name field in sync with the vendor (particular) name.
+  vendor_name: r.particular_name.trim(),
+  budgeted_amount: num(r.budgeted_amount),
+  bank_account_name: r.bank_account_name,
+  bank_account_number: r.bank_account_number,
+  ifsc_code: r.ifsc_code,
+  pan_number: r.pan_number,
+  gst_number: r.gst_number,
+  pan_aadhar_link_status: r.pan_aadhar_link_status,
+  contact_number: r.contact_number,
+  email: r.email,
+  hsn_code: r.hsn_code,
+});
+
+const canCreate = (r: VendorRow) =>
+  !!r.head_of_expense && !!r.sub_head_of_expense && !!r.particular_name.trim();
 
 export function VendorRegistrationPage() {
   const { user } = useAuth();
@@ -91,14 +121,18 @@ export function VendorRegistrationPage() {
   const backHref = user?.role === "accounts_team" ? "/accounts-team" : "/accountant";
   const taxonomy = useProjectTaxonomy(projectId);
 
-  const [rows, setRows] = useState<VendorRow[]>([]);
+  const [tab, setTab] = useState<string>("register");
+  const [savedRows, setSavedRows] = useState<VendorRow[]>([]);
+  const [draftRows, setDraftRows] = useState<VendorRow[]>(() => Array.from({ length: 5 }, blankRow));
   const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
+  const [savingList, setSavingList] = useState(false);
   const [viewDocId, setViewDocId] = useState<string | null>(null);
-  const [busyDoc, setBusyDoc] = useState<Set<string>>(new Set()); // `${rowKey}:${docType}`
+  const [busyDoc, setBusyDoc] = useState<Set<string>>(new Set());
 
-  const rowsRef = useRef<VendorRow[]>(rows);
-  useEffect(() => { rowsRef.current = rows; }, [rows]);
+  const draftRef = useRef<VendorRow[]>(draftRows);
+  const savedRef = useRef<VendorRow[]>(savedRows);
+  useEffect(() => { draftRef.current = draftRows; }, [draftRows]);
+  useEffect(() => { savedRef.current = savedRows; }, [savedRows]);
   const dirtyFields = useRef<Map<string, Set<string>>>(new Map());
   const creating = useRef<Set<number>>(new Set());
   const autosave = useAutoSave({ debounceMs: 600 });
@@ -107,10 +141,10 @@ export function VendorRegistrationPage() {
     if (!projectId) return;
     setLoading(true);
     try {
-      const lines = await api.get<BudgetLineApi[]>(`/projects/${projectId}/budget-lines`);
-      setRows(lines.map(fromLine));
+      const lines = await api.get<BudgetLineApi[]>(`/projects/${projectId}/budget-lines?kind=vendor`);
+      setSavedRows(lines.map(fromLine));
     } catch {
-      setRows([]);
+      setSavedRows([]);
     } finally {
       setLoading(false);
     }
@@ -118,27 +152,15 @@ export function VendorRegistrationPage() {
 
   useEffect(() => { load(); }, [load]);
 
-  const canCreate = (r: VendorRow) =>
-    !!r.head_of_expense && !!r.sub_head_of_expense && !!r.particular_name.trim();
-
-  const buildBody = (r: VendorRow): Record<string, unknown> => ({
-    head_of_expense: r.head_of_expense,
-    sub_head_of_expense: r.sub_head_of_expense,
-    particular_name: r.particular_name.trim(),
-    // Keep the legacy vendor_name field in sync with the vendor (particular) name.
-    vendor_name: r.particular_name.trim(),
-    budgeted_amount: num(r.budgeted_amount),
-    bank_account_name: r.bank_account_name,
-    bank_account_number: r.bank_account_number,
-    ifsc_code: r.ifsc_code,
-    pan_number: r.pan_number,
-    gst_number: r.gst_number,
-    pan_aadhar_link_status: r.pan_aadhar_link_status,
-  });
+  // Find a row across both sheets, and patch it in whichever holds it.
+  const patchRow = (key: number, mut: (r: VendorRow) => VendorRow) => {
+    setDraftRows((p) => p.map((r) => (r._key === key ? mut(r) : r)));
+    setSavedRows((p) => p.map((r) => (r._key === key ? mut(r) : r)));
+  };
 
   const scheduleSave = useCallback((rowKey: number) => {
     autosave.schedule(rowKey, async () => {
-      const r = rowsRef.current.find((x) => x._key === rowKey);
+      const r = draftRef.current.find((x) => x._key === rowKey) ?? savedRef.current.find((x) => x._key === rowKey);
       if (!r) return;
       if (r.id) {
         await api.patch(`/budget-lines/${r.id}`, buildBody(r));
@@ -149,7 +171,7 @@ export function VendorRegistrationPage() {
       creating.current.add(rowKey);
       try {
         const out = await api.post<BudgetLineApi>(`/projects/${projectId}/budget-lines`, buildBody(r));
-        setRows((prev) => prev.map((x) => x._key === rowKey ? { ...x, id: out.id } : x));
+        setDraftRows((prev) => prev.map((x) => (x._key === rowKey ? { ...x, id: out.id } : x)));
       } finally {
         creating.current.delete(rowKey);
       }
@@ -158,17 +180,15 @@ export function VendorRegistrationPage() {
 
   const onCellChange = useCallback((rowKey: number | string, field: string, value: unknown) => {
     const key = typeof rowKey === "number" ? rowKey : Number(rowKey);
-    setRows((prev) => prev.map((r) => {
-      if (r._key !== key) return r;
-      if (field === "head_of_expense" && value !== r.head_of_expense) {
-        return { ...r, head_of_expense: String(value ?? ""), sub_head_of_expense: "" };
-      }
-      return { ...r, [field]: value } as VendorRow;
-    }));
+    patchRow(key, (r) =>
+      field === "head_of_expense" && value !== r.head_of_expense
+        ? { ...r, head_of_expense: String(value ?? ""), sub_head_of_expense: "" }
+        : ({ ...r, [field]: value } as VendorRow),
+    );
     queueMicrotask(() => scheduleSave(key));
   }, [scheduleSave]);
 
-  const handleAddRow = () => setRows((prev) => [...prev, blankRow()]);
+  const addDraftRows = () => setDraftRows((p) => [...p, ...Array.from({ length: 5 }, blankRow)]);
 
   const onDeleteRow = useCallback(async (r: VendorRow) => {
     const ok = await confirm({
@@ -189,13 +209,15 @@ export function VendorRegistrationPage() {
         return;
       }
     }
-    setRows((prev) => prev.filter((x) => x._key !== r._key));
+    setDraftRows((p) => p.filter((x) => x._key !== r._key));
+    setSavedRows((p) => p.filter((x) => x._key !== r._key));
   }, [confirm]);
 
   const flushAndSave = async () => {
-    setSaving(true);
+    setSavingList(true);
     try {
-      for (const r of rowsRef.current) {
+      // Kick any fillable draft rows then flush all pending autosaves.
+      for (const r of draftRef.current) {
         if (!r.id && canCreate(r) && !creating.current.has(r._key)) scheduleSave(r._key);
       }
       await autosave.flushAll();
@@ -203,14 +225,14 @@ export function VendorRegistrationPage() {
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Save failed");
     } finally {
-      setSaving(false);
+      setSavingList(false);
     }
   };
 
-  // ── Vendor document upload / view / delete ───────────────────────────────
+  // ── Vendor document upload / view / delete (needs a saved row id) ─────────
   const uploadDoc = useCallback(async (row: VendorRow, docType: string, file: File) => {
     if (!row.id) {
-      toast.message("Fill Vendor Name, Head and Sub Head first — the vendor saves automatically, then you can upload.");
+      toast.message("Fill Vendor Name, Head and Sub Head first — the vendor saves automatically, then upload.");
       return;
     }
     const busyKey = `${row._key}:${docType}`;
@@ -220,10 +242,7 @@ export function VendorRegistrationPage() {
       fd.append("file", file);
       fd.append("doc_type", docType);
       const created = await api.upload<VendorDoc>(`/budget-lines/${row.id}/documents`, fd);
-      setRows((prev) => prev.map((r) => r._key === row._key ? {
-        ...r,
-        documents: [...r.documents.filter((d) => d.doc_type !== docType), created],
-      } : r));
+      patchRow(row._key, (r) => ({ ...r, documents: [...r.documents.filter((d) => d.doc_type !== docType), created] }));
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Upload failed");
     } finally {
@@ -234,9 +253,7 @@ export function VendorRegistrationPage() {
   const deleteDoc = useCallback(async (row: VendorRow, doc: VendorDoc) => {
     try {
       await api.delete(`/documents/${doc.id}`);
-      setRows((prev) => prev.map((r) => r._key === row._key ? {
-        ...r, documents: r.documents.filter((d) => d.id !== doc.id),
-      } : r));
+      patchRow(row._key, (r) => ({ ...r, documents: r.documents.filter((d) => d.id !== doc.id) }));
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Could not delete document");
     }
@@ -263,25 +280,21 @@ export function VendorRegistrationPage() {
       );
     }
     if (!row.id) {
-      return <span className="text-[11px] text-muted-foreground/60">Save row first</span>;
+      return <span className="text-[11px] text-muted-foreground/60">Fill name/head/sub</span>;
     }
     return (
       <label className="inline-flex items-center gap-1 text-[12px] text-primary cursor-pointer hover:underline">
         <Upload size={12} /> Upload
-        <input
-          type="file"
-          accept="image/*,.pdf,.doc,.docx"
-          className="hidden"
-          onChange={(e) => { const f = e.target.files?.[0]; if (f) void uploadDoc(row, docType, f); e.target.value = ""; }}
-        />
+        <input type="file" accept="image/*,.pdf,.doc,.docx" className="hidden"
+          onChange={(e) => { const f = e.target.files?.[0]; if (f) void uploadDoc(row, docType, f); e.target.value = ""; }} />
       </label>
     );
   }, [busyDoc, deleteDoc, uploadDoc]);
 
   const columns = useMemo<SheetColumn<VendorRow>[]>(() => [
-    { key: "particular_name", header: "Vendor Name", type: "text", width: 200,
+    { key: "particular_name", header: "Vendor Name", type: "text", width: 220,
       placeholder: "Vendor name…", cellClass: "font-semibold" },
-    { key: "head_of_expense", header: "Head of Expenses", type: "select", width: 190,
+    { key: "head_of_expense", header: "Head of Expenses", type: "select", width: 200,
       placeholder: "Select head…", options: () => taxonomy.heads,
       renderEdit: (row, value, onChange) => (
         <TaxonomyDropdown bare value={typeof value === "string" ? value : ""}
@@ -289,7 +302,7 @@ export function VendorRegistrationPage() {
           onAdd={async (name, phase) => { await taxonomy.addHead(name, phase); }}
           placeholder="Select head…" addLabel="head of expense" requirePhaseOnAdd />
       ) },
-    { key: "sub_head_of_expense", header: "Sub Head", type: "select", width: 190,
+    { key: "sub_head_of_expense", header: "Sub Head", type: "select", width: 200,
       placeholder: "Select sub-head…", options: (r) => taxonomy.getSubheads(r.head_of_expense),
       renderEdit: (row, value, onChange) => (
         <TaxonomyDropdown bare value={typeof value === "string" ? value : ""}
@@ -298,23 +311,28 @@ export function VendorRegistrationPage() {
           placeholder={row.head_of_expense ? "Select sub-head…" : "Pick head first"}
           addLabel="sub head" disabled={!row.head_of_expense} />
       ) },
-    { key: "budgeted_amount", header: "Budget", type: "number", width: 130, placeholder: "0" },
-    { key: "bank_account_name", header: "Beneficiary Account Name", type: "text", width: 190 },
-    { key: "bank_account_number", header: "Beneficiary Account Number", type: "text", width: 200 },
-    { key: "ifsc_code", header: "Beneficiary IFSC Code", type: "text", width: 160 },
-    { key: "pan_number", header: "PAN Number", type: "text", width: 140 },
-    { key: "gst_number", header: "GST Number", type: "text", width: 170 },
-    { key: "_aadhar_gst_copy", header: "Aadhar/GST Copy", type: "action", width: 150,
+    { key: "budgeted_amount", header: "Budget", type: "number", width: 140, placeholder: "0" },
+    { key: "bank_account_name", header: "Beneficiary Account Name", type: "text", width: 210 },
+    { key: "bank_account_number", header: "Beneficiary Account Number", type: "text", width: 220 },
+    { key: "ifsc_code", header: "Beneficiary IFSC Code", type: "text", width: 180 },
+    { key: "_cancelled_cheque", header: "Cancelled Cheque", type: "action", width: 160,
+      render: (r) => renderDocCell(r, "cancelled_cheque") },
+    { key: "pan_number", header: "PAN Number", type: "text", width: 150 },
+    { key: "gst_number", header: "GST Number", type: "text", width: 180 },
+    { key: "hsn_code", header: "HSN Code", type: "text", width: 140 },
+    { key: "_aadhar_gst_copy", header: "Aadhar/GST Copy", type: "action", width: 160,
       render: (r) => renderDocCell(r, "aadhar_gst_copy") },
-    { key: "_agreement_copy", header: "Agreement Copy", type: "action", width: 150,
+    { key: "_agreement_copy", header: "Agreement Copy", type: "action", width: 160,
       render: (r) => renderDocCell(r, "agreement_copy") },
-    { key: "pan_aadhar_link_status", header: "PAN/Aadhar Link Status", type: "text", width: 180,
-      placeholder: "e.g. Linked" },
+    { key: "pan_aadhar_link_status", header: "PAN/Aadhar Link Status", type: "select", width: 190,
+      placeholder: "Select…", options: () => LINK_OPTIONS },
+    { key: "contact_number", header: "Contact Number", type: "text", width: 170 },
+    { key: "email", header: "Email", type: "text", width: 220 },
     { key: "_actions", header: "", type: "action", width: 48,
       render: (r) => (
         <button onClick={() => onDeleteRow(r)} title="Delete vendor"
-          className="h-6 w-6 inline-flex items-center justify-center rounded hover:bg-secondary text-muted-foreground hover:text-destructive">
-          <Trash2 size={13} />
+          className="h-7 w-7 inline-flex items-center justify-center rounded hover:bg-secondary text-muted-foreground hover:text-destructive">
+          <Trash2 size={14} />
         </button>
       ) },
   ], [taxonomy, renderDocCell, onDeleteRow]);
@@ -325,41 +343,66 @@ export function VendorRegistrationPage() {
         projectId={projectId}
         backHref={backHref}
         actions={
-          <Button size="sm" disabled={saving} onClick={flushAndSave}>
-            <Save size={13} strokeWidth={1.5} /> {saving ? "Saving…" : "Save all"}
+          <Button size="sm" disabled={savingList} onClick={flushAndSave}>
+            <Save size={14} strokeWidth={1.5} /> {savingList ? "Saving…" : "Save all"}
           </Button>
         }
       />
 
-      <div className="px-6 py-3 border-b bg-card flex items-center gap-3 flex-shrink-0">
-        <span className="text-sm font-semibold text-foreground">Vendor Registration</span>
-        <span className="text-[11px] text-muted-foreground">
-          Register vendors once — their details auto-fill when you raise a PR with that vendor.
-        </span>
-      </div>
-
-      {loading ? (
-        <div className="flex items-center justify-center h-40 text-muted-foreground text-[12px]">Loading…</div>
-      ) : (
-        <div className="flex-1 min-h-0">
-          <EditableSheet<VendorRow>
-            columns={columns}
-            rows={rows}
-            rowKey={(r) => r._key}
-            onCellChange={onCellChange}
-            storageKey="vendor-registration"
-          />
+      <Tabs value={tab} onValueChange={(v) => { setTab(v); if (v === "list") load(); }} className="flex-1 min-h-0 flex flex-col">
+        <div className="px-6 pt-3 border-b bg-card flex-shrink-0">
+          <TabsList className="bg-transparent gap-1">
+            <TabsTrigger value="register" className="text-[13px]"><UserPlus size={14} className="mr-1.5" /> Register vendor</TabsTrigger>
+            <TabsTrigger value="list" className="text-[13px]">
+              Registered vendors
+              <span className="ml-1.5 text-[11px] text-muted-foreground font-mono tabular-nums">{savedRows.length}</span>
+            </TabsTrigger>
+          </TabsList>
         </div>
-      )}
 
-      <div className="px-6 py-2 border-t border-border bg-card flex items-center gap-3 flex-shrink-0">
-        <Button variant="outline" size="sm" onClick={handleAddRow}>
-          <Plus size={13} strokeWidth={1.5} /> Add vendor
-        </Button>
-        <span className="text-[11px] text-muted-foreground">
-          {rows.length} vendor{rows.length !== 1 ? "s" : ""} · {rows.filter((r) => r.id).length} saved
-        </span>
-      </div>
+        {/* ── Register new vendors (Excel fill) ───────────────────────────── */}
+        <TabsContent value="register" className="flex-1 min-h-0 m-0 flex flex-col">
+          <div className="px-6 py-2 border-b bg-card flex items-center gap-3 flex-shrink-0">
+            <span className="text-[12px] text-muted-foreground">
+              Fill a row to register a vendor — it saves automatically once Vendor Name, Head and Sub Head are set, then you can upload its documents.
+            </span>
+            <Button variant="outline" size="sm" className="ml-auto" onClick={addDraftRows}>
+              <Plus size={14} /> Add rows
+            </Button>
+          </div>
+          <div className="flex-1 min-h-0">
+            <EditableSheet<VendorRow>
+              columns={columns}
+              rows={draftRows}
+              rowKey={(r) => r._key}
+              onCellChange={onCellChange}
+              storageKey="vendor-registration-new"
+            />
+          </div>
+        </TabsContent>
+
+        {/* ── Registered vendors (editable) ───────────────────────────────── */}
+        <TabsContent value="list" className="flex-1 min-h-0 m-0">
+          {loading ? (
+            <div className="flex items-center justify-center h-40 text-muted-foreground text-[13px]">Loading…</div>
+          ) : savedRows.length === 0 ? (
+            <div className="flex flex-col items-center justify-center h-48 gap-2 text-muted-foreground">
+              <p className="text-sm">No vendors registered yet.</p>
+              <Button variant="outline" size="sm" onClick={() => setTab("register")}>
+                <UserPlus size={14} /> Register your first vendor
+              </Button>
+            </div>
+          ) : (
+            <EditableSheet<VendorRow>
+              columns={columns}
+              rows={savedRows}
+              rowKey={(r) => r._key}
+              onCellChange={onCellChange}
+              storageKey="vendor-registration-v2"
+            />
+          )}
+        </TabsContent>
+      </Tabs>
 
       <Dialog open={!!viewDocId} onOpenChange={(v) => !v && setViewDocId(null)}>
         <DialogContent aria-describedby={undefined} className="sm:max-w-[820px] h-[80vh] p-0 gap-0 flex flex-col overflow-hidden">

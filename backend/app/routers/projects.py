@@ -164,12 +164,21 @@ async def _batch_project_stats(db: AsyncSession, projects: list) -> dict:
     return out
 
 
+# Roles that see every project (vs. only projects they're assigned to). The
+# approval-chain reviewers (Audit / Finance Controller / CEO / EP) review PRs
+# project-by-project across the whole company, so they get the full list.
+_ALL_PROJECTS_ROLES = [
+    Role.ADMIN, Role.PRODUCER, Role.ACCOUNTS_TEAM,
+    Role.AUDIT, Role.FINANCE_CONTROLLER, Role.CEO, Role.EXECUTIVE_PRODUCER,
+]
+
+
 @router.get("", response_model=list[ProjectOut])
 async def list_projects(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    if current_user.role in [Role.ADMIN, Role.PRODUCER, Role.ACCOUNTS_TEAM]:
+    if current_user.role in _ALL_PROJECTS_ROLES:
         result = await db.execute(select(Project).order_by(Project.created_at.desc()))
         projects = result.scalars().all()
     else:
@@ -224,7 +233,7 @@ async def get_project(
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
 
-    if current_user.role not in [Role.ADMIN, Role.PRODUCER, Role.ACCOUNTS_TEAM]:
+    if current_user.role not in _ALL_PROJECTS_ROLES:
         assignment = await db.execute(
             select(ProjectAssignment)
             .where(ProjectAssignment.user_id == current_user.id)

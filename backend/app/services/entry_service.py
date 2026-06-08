@@ -26,7 +26,7 @@ async def _copy_vendor_documents(db: AsyncSession, entry: Entry, budget_line_id:
     from app.models.document import Document, DocumentType
     from app.services.doc_storage import document_path, save_document, build_document_key
 
-    COPY_TYPES = (DocumentType.AADHAR_GST_COPY, DocumentType.AGREEMENT_COPY)
+    COPY_TYPES = (DocumentType.AADHAR_GST_COPY, DocumentType.AGREEMENT_COPY, DocumentType.CANCELLED_CHEQUE)
     try:
         vendor_docs = (await db.execute(
             select(Document)
@@ -52,6 +52,8 @@ async def _copy_vendor_documents(db: AsyncSession, entry: Entry, budget_line_id:
                     entry.has_aadhar_gst_copy = True
                 elif vd.doc_type == DocumentType.AGREEMENT_COPY:
                     entry.has_agreement_copy = True
+                elif vd.doc_type == DocumentType.CANCELLED_CHEQUE:
+                    entry.has_cancelled_cheque = True
             except OSError:
                 continue
         await db.flush()

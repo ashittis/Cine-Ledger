@@ -120,10 +120,14 @@ def _entry_to_out(entry: Entry) -> EntryOut:
         ifsc_code=entry.ifsc_code,
         pan_number=entry.pan_number,
         gst_number=entry.gst_number,
+        contact_number=entry.contact_number,
+        email=entry.email,
+        hsn_code=entry.hsn_code,
         remarks=entry.remarks,
         has_bill_copy=entry.has_bill_copy,
         has_aadhar_gst_copy=entry.has_aadhar_gst_copy,
         has_agreement_copy=entry.has_agreement_copy,
+        has_cancelled_cheque=entry.has_cancelled_cheque,
         payment_mode=entry.payment_mode,
         status=entry.status,
         flag_note=entry.flag_note,
@@ -641,6 +645,10 @@ async def create_entry(
         raise HTTPException(status_code=404, detail="Project not found")
 
     data = body.model_dump()
+    # Register-only: a normal PR line must reference a registered vendor
+    # (budget line). Advance-breakdown rows are exempt (no vendor).
+    if not data.get("budget_line_id") and not data.get("is_advance_breakdown"):
+        raise HTTPException(status_code=400, detail="Select a registered vendor before saving this entry")
     await _resolve_budget_line(db, project_id, data)
     entry = await entry_service.create_entry(db, project_id, data, current_user)
 

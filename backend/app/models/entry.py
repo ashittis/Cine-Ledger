@@ -138,11 +138,17 @@ class Entry(Base):
     ifsc_code: Mapped[str] = mapped_column(String(20), default="", nullable=False)
     pan_number: Mapped[str] = mapped_column(String(20), default="", nullable=False)
     gst_number: Mapped[str] = mapped_column(String(20), default="", nullable=False)
+    # Vendor-registration fields denormalized onto the entry (auto-filled from
+    # the linked vendor) so the global search can show them per PR.
+    contact_number: Mapped[str] = mapped_column(String(30), default="", nullable=False, server_default="")
+    email: Mapped[str] = mapped_column(String(200), default="", nullable=False, server_default="")
+    hsn_code: Mapped[str] = mapped_column(String(20), default="", nullable=False, server_default="")
     # Free-text "Remarks" column from the production-house PR template.
     remarks: Mapped[str] = mapped_column(Text, default="", nullable=False, server_default="")
     has_bill_copy: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     has_aadhar_gst_copy: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     has_agreement_copy: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    has_cancelled_cheque: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False, server_default="false")
 
     # System fields
     payment_mode: Mapped[PaymentMode] = mapped_column(Enum(PaymentMode), nullable=False)

@@ -1,10 +1,12 @@
-import { ProtectedRoute } from "@/app/ProtectedRoute";
-import { EPExpenseSheet } from "@/app/pages/ep/EPExpenseSheet";
+"use client";
 
-export default function EPPage() {
+import { ProtectedRoute } from "@/app/ProtectedRoute";
+import { RoleProjectPicker } from "@/app/components/shared/RoleProjectPicker";
+
+export default function RoleHomePage() {
   return (
     <ProtectedRoute allowedRoles={["executive_producer"]}>
-      <EPExpenseSheet />
+      <RoleProjectPicker basePath="/ep" />
     </ProtectedRoute>
   );
 }

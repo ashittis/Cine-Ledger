@@ -10,6 +10,7 @@ class DocumentType(str, PyEnum):
     BILL_COPY = "bill_copy"
     AADHAR_GST_COPY = "aadhar_gst_copy"
     AGREEMENT_COPY = "agreement_copy"
+    CANCELLED_CHEQUE = "cancelled_cheque"
     OTHER = "other"
 
 

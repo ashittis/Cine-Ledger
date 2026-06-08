@@ -1,15 +1,12 @@
 "use client";
 
 import { ProtectedRoute } from "@/app/ProtectedRoute";
-import { PRInbox } from "@/app/pages/shared/PRInbox";
+import { RoleProjectPicker } from "@/app/components/shared/RoleProjectPicker";
 
-export default function AuditHomePage() {
+export default function RoleHomePage() {
   return (
     <ProtectedRoute allowedRoles={["audit"]}>
-      <PRInbox
-        title="Audit Inbox"
-        description="PRs awaiting Audit verification across all projects."
-      />
+      <RoleProjectPicker basePath="/audit" />
     </ProtectedRoute>
   );
 }

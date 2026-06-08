@@ -13,7 +13,8 @@ interface Props {
   lines: BudgetLine[];
   /** User picked an existing budget line — caller auto-loads its Head/Sub/etc. */
   onPick: (line: BudgetLine) => void;
-  /** User committed free-typed text (no pick) — a new party name. */
+  /** Clear the cell (only ever called with ""). Vendors must be registered —
+   * free-typed names are NOT accepted. */
   onType: (name: string) => void;
   placeholder?: string;
   /** Borderless EditableSheet-cell look. */
@@ -23,10 +24,10 @@ interface Props {
 const MAX_SUGGESTIONS = 50;
 
 /**
- * Free-type combobox for the Party Name (particular) cell. Unlike the taxonomy
- * dropdown it is ALWAYS enabled (no need to pick Head/Sub first), searches
- * across ALL budget lines, and lets the user commit a brand-new name by simply
- * typing it (no "Add new" button — the new budget line is created on Save).
+ * Vendor picker for the PR sheet. SELECT-ONLY: it searches every registered
+ * vendor (budget line) but does NOT let the user invent a new one by typing —
+ * vendors must be created first in Vendor Registration. An empty box clears
+ * the cell.
  */
 export function PartyNameCombobox({
   value,
@@ -57,11 +58,10 @@ export function PartyNameCombobox({
     setOpen(false);
   };
 
-  // Commit whatever was typed (when it differs from the current value) so the
-  // user can just type and click away. Empty string clears the cell.
+  // Select-only: typing never creates a vendor. Only an emptied box clears the
+  // cell; any other typed text is ignored on close (the user must pick a match).
   const commitTyped = () => {
-    const next = query.trim();
-    if (next !== (value ?? "").trim()) onType(next);
+    if (query.trim() === "" && (value ?? "").trim() !== "") onType("");
   };
 
   return (
@@ -102,13 +102,13 @@ export function PartyNameCombobox({
               ref={inputRef}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Type to search or add new…"
+              placeholder="Search registered vendors…"
               className="h-7 text-[12px]"
               onKeyDown={(e) => {
                 if (e.key === "Enter") {
                   e.preventDefault();
                   if (filtered.length === 1) pick(filtered[0]);
-                  else { commitTyped(); setOpen(false); }
+                  // No single match → do nothing (vendors can't be created here).
                 } else if (e.key === "Escape") {
                   setOpen(false);
                 }
@@ -119,8 +119,8 @@ export function PartyNameCombobox({
             {filtered.length === 0 ? (
               <p className="px-3 py-2 text-[12px] text-muted-foreground">
                 {query.trim()
-                  ? <>No match — press Enter to use <span className="font-medium text-foreground">&quot;{query.trim()}&quot;</span> as a new vendor.</>
-                  : "No vendors yet."}
+                  ? <>No matching vendor. Register <span className="font-medium text-foreground">&quot;{query.trim()}&quot;</span> in Vendor Registration first.</>
+                  : "No vendors registered yet."}
               </p>
             ) : (
               filtered.map((l) => {

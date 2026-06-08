@@ -15,7 +15,7 @@ export default function AccountantProjectPRDetailPage() {
     <ProtectedRoute allowedRoles={["accountant"]}>
       <PRDetail
         prId={prId}
-        backHref={`/accountant/inbox?project_id=${encodeURIComponent(projectId)}`}
+        backHref={`/accountant/projects/${projectId}/inbox`}
         backLabel="Back to inbox"
       />
     </ProtectedRoute>

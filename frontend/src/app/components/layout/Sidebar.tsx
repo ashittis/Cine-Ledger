@@ -74,13 +74,27 @@ function buildModel(
   // Inside a project — the only nav surface complex enough to need groups.
   // After v4 rename: per-project roles with project-scoped URLs are the new
   // `accountant` (was cashier) and `accounts-team` (was accountant).
-  const inProject = pathname.match(/^\/(accountant|accounts-team)\/projects\/([^/]+)/);
+  const inProject = pathname.match(/^\/(accountant|accounts-team|producer|ep|audit|finance-controller|ceo)\/projects\/([^/]+)/);
   if (inProject) {
     const roleSeg = inProject[1];
     const base = `/${roleSeg}/projects/${inProject[2]}`;
     const backLink: NavItem = {
       to: `/${roleSeg}`, label: "All Projects", icon: ChevronLeft, end: true,
     };
+
+    // Chain reviewer roles (producer / EP / audit / FC / CEO) review PRs
+    // project-by-project — inside a project they only get the PR Inbox.
+    const CHAIN_SEGS = new Set(["producer", "ep", "audit", "finance-controller", "ceo"]);
+    if (CHAIN_SEGS.has(roleSeg)) {
+      return {
+        backLink,
+        groups: [
+          { label: "", items: [
+            { to: `${base}/inbox`, label: "PR Inbox", icon: Inbox },
+          ] },
+        ],
+      };
+    }
 
     // PLAN — set up before the shoot starts.
     const planItems: NavItem[] = [
@@ -151,42 +165,37 @@ function buildModel(
     case "admin":
       items = [{ to: "/admin", label: "Admin Console", icon: Users }];
       break;
+    // Every PR-reviewing role now works project-by-project: the top-level nav
+    // lists Projects (or the producer Dashboard) and the PR Inbox lives inside
+    // each project (see the in-project model above). No cross-project inbox.
     case "producer":
       items = [
         { to: "/producer", label: "Dashboard", icon: LayoutDashboard, end: true },
-        { to: "/producer/inbox", label: "PR Approvals", icon: Inbox },
       ];
       break;
     case "executive_producer":
       items = [
-        // EP sees the cross-project entries dashboard (read-only review);
-        // the "New" prefix is reserved for the per-project create surface.
-        { to: "/ep", label: "Payment Requisitions", icon: FileSpreadsheet, end: true },
-        { to: "/ep/inbox", label: "PR Inbox", icon: Inbox },
-        { to: "/assets", label: "Assets", icon: FolderOpen },
+        { to: "/ep", label: "Projects", icon: Film, end: true },
       ];
       break;
     case "accountant":
       items = [
         { to: "/accountant", label: "Projects", icon: Film, end: true },
-        { to: "/accountant/inbox", label: "PR Inbox", icon: Inbox },
       ];
       break;
     case "accounts_team":
-      // PRs are viewed inside a project only (project sidebar → PR Inbox), so
-      // no cross-project PR Inbox at the top level.
       items = [
         { to: "/accounts-team", label: "Projects", icon: Film, end: true },
       ];
       break;
     case "audit":
-      items = [{ to: "/audit", label: "PR Inbox", icon: FileSpreadsheet, end: true }];
+      items = [{ to: "/audit", label: "Projects", icon: Film, end: true }];
       break;
     case "finance_controller":
-      items = [{ to: "/finance-controller", label: "PR Inbox", icon: FileSpreadsheet, end: true }];
+      items = [{ to: "/finance-controller", label: "Projects", icon: Film, end: true }];
       break;
     case "ceo":
-      items = [{ to: "/ceo", label: "PR Inbox", icon: FileSpreadsheet, end: true }];
+      items = [{ to: "/ceo", label: "Projects", icon: Film, end: true }];
       break;
     default:
       items = [];

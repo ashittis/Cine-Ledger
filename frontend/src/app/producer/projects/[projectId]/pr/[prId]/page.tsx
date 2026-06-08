@@ -4,7 +4,7 @@ import { useParams } from "next/navigation";
 import { ProtectedRoute } from "@/app/ProtectedRoute";
 import { PRDetail } from "@/app/pages/shared/PRDetail";
 
-export default function ProducerProjectPRDetailPage() {
+export default function ProjectPRDetailPage() {
   const params = useParams<{ projectId: string; prId: string }>();
   const projectId = params?.projectId;
   const prId = params?.prId;
@@ -13,8 +13,8 @@ export default function ProducerProjectPRDetailPage() {
     <ProtectedRoute allowedRoles={["producer"]}>
       <PRDetail
         prId={prId}
-        backHref={`/producer/inbox?project_id=${encodeURIComponent(projectId)}`}
-        backLabel="Back to approvals"
+        backHref={`/producer/projects/${projectId}/inbox`}
+        backLabel="Back to inbox"
       />
     </ProtectedRoute>
   );

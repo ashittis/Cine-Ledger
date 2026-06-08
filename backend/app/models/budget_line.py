@@ -69,6 +69,17 @@ class BudgetLine(Base):
     ifsc_code: Mapped[str] = mapped_column(String(20), default="", nullable=False)
     # Vendor-registration free-text field (e.g. "Linked" / "Not linked").
     pan_aadhar_link_status: Mapped[str] = mapped_column(String(120), default="", nullable=False, server_default="")
+    contact_number: Mapped[str] = mapped_column(String(30), default="", nullable=False, server_default="")
+    email: Mapped[str] = mapped_column(String(200), default="", nullable=False, server_default="")
+    hsn_code: Mapped[str] = mapped_column(String(20), default="", nullable=False, server_default="")
+    aadhar_number: Mapped[str] = mapped_column(String(40), default="", nullable=False, server_default="")
+    # Inventory tax rates (% — same model as the PR sheet). Price = no_of_units ×
+    # rate; total = price + price×(cgst+sgst+igst)/100. Computed on the client.
+    cgst_rate: Mapped[Decimal] = mapped_column(Numeric(5, 2), default=0, nullable=False, server_default="0")
+    sgst_rate: Mapped[Decimal] = mapped_column(Numeric(5, 2), default=0, nullable=False, server_default="0")
+    igst_rate: Mapped[Decimal] = mapped_column(Numeric(5, 2), default=0, nullable=False, server_default="0")
+    # Registry discriminator: "vendor" (Vendor Registration) | "inventory".
+    kind: Mapped[str] = mapped_column(String(20), default="vendor", nullable=False, server_default="vendor", index=True)
 
     # Per-row values for user-added columns (see projects.extra_columns).
     extra: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)

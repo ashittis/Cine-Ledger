@@ -4,12 +4,12 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Search, X } from "lucide-react";
 import { Dialog, DialogContent, DialogTitle } from "@/app/components/ui/dialog";
-import { ExpenseSheetTable, type EntryRow } from "@/app/components/shared/ExpenseSheetTable";
+import { SearchResultsTable, type SearchEntry } from "@/app/components/search/SearchResultsTable";
 import { api } from "@/app/lib/api";
 
 interface SearchResponse {
   budget_lines: unknown[];  // kept in payload for backwards-compat; unused
-  entries: { entry: EntryRow; project_name: string; project_code: string }[];
+  entries: { entry: SearchEntry; project_name: string; project_code: string }[];
   truncated: { budget_lines: boolean; entries: boolean };
 }
 
@@ -65,7 +65,7 @@ export function GlobalSearchDialog({ open, onClose }: Props) {
   const entryCount = data.entries.length;
   const totalCount = entryCount;
 
-  const handleEntryClick = (entry: EntryRow) => {
+  const handleEntryClick = (entry: SearchEntry) => {
     router.push(`/entries/${entry.id}`);
     onClose();
   };
@@ -136,14 +136,10 @@ export function GlobalSearchDialog({ open, onClose }: Props) {
                   {data.truncated.entries && "+"}
                 </span>
               </div>
-              <div className="flex-1 min-h-0 overflow-y-auto">
-                <ExpenseSheetTable
-                  entries={data.entries.map((r) => r.entry)}
-                  groupByDate={false}
-                  onRowClick={handleEntryClick}
-                  showDocColumns
-                />
-              </div>
+              <SearchResultsTable
+                entries={data.entries.map((r) => r.entry)}
+                onRowClick={handleEntryClick}
+              />
             </div>
           )}
         </div>

@@ -56,6 +56,9 @@ interface Row {
   ifsc_code: string;
   pan_number: string;
   gst_number: string;
+  contact_number: string;
+  email: string;
+  hsn_code: string;
   remarks: string;
   payment_mode: string;
   has_bill_copy: boolean;
@@ -74,7 +77,8 @@ const blankRow = (defaultDate: string = ""): Row => ({
   vendor_name: "", description: "", budget_allocated: null, total_bill_amount: null, advance_paid: null,
   balance_amt_payable: null,
   amount_to_be_paid: null, pending_amount: null, cgst_rate: 0, sgst_rate: 0, igst_rate: 0, tds_rate: 0, bank_account_name: "",
-  bank_account_number: "", ifsc_code: "", pan_number: "", gst_number: "", remarks: "",
+  bank_account_number: "", ifsc_code: "", pan_number: "", gst_number: "",
+  contact_number: "", email: "", hsn_code: "", remarks: "",
   payment_mode: "cash",
   has_bill_copy: false, has_aadhar_gst_copy: false, has_agreement_copy: false, documents: [],
   extra: {},
@@ -253,6 +257,9 @@ export function SpreadsheetEntryGrid({
           ifsc_code: remote.ifsc_code ?? "",
           pan_number: remote.pan_number ?? "",
           gst_number: remote.gst_number ?? "",
+          contact_number: remote.contact_number ?? "",
+          email: remote.email ?? "",
+          hsn_code: remote.hsn_code ?? "",
           remarks: remote.remarks ?? "",
           payment_mode: remote.payment_mode ?? "cash",
           has_bill_copy: !!remote.has_bill_copy,
@@ -291,30 +298,6 @@ export function SpreadsheetEntryGrid({
 
   const myExtras = useMemo(() => extraCols.filter((c) => c.target === "entries"), [extraCols]);
 
-  // Get-or-create a BudgetLine for (head, sub, particular). Used at Save time
-  // when the user typed a brand-new Party Name (no "Add new" button) — a
-  // 0-budgeted line is created so the entry can reference it. Returns whether a
-  // new line was actually created (for the "Created N…" toast).
-  const ensureBudgetLine = useCallback(
-    async (head: string, sub: string, name: string, budgetedAmount = 0): Promise<{ line: BudgetLine; created: boolean }> => {
-      const trimmed = name.trim();
-      const existing = lines.find(
-        (l) =>
-          l.head_of_expense === head &&
-          l.sub_head_of_expense === sub &&
-          l.particular_name.toLowerCase() === trimmed.toLowerCase(),
-      );
-      if (existing) return { line: existing, created: false };
-      const created = await api.post<BudgetLine>(
-        `/projects/${projectId}/budget-lines`,
-        { head_of_expense: head, sub_head_of_expense: sub, particular_name: trimmed, budgeted_amount: budgetedAmount },
-      );
-      setLines((prev) => [...prev, created]);
-      return { line: created, created: true };
-    },
-    [lines, projectId],
-  );
-
   // Party Name cell handler. `picked` = the user chose an existing budget line
   // from the combobox; otherwise we try to match the typed text against any
   // budget line. A match auto-loads Head/Sub (+ vendor/PAN/etc); no match keeps
@@ -334,7 +317,7 @@ export function SpreadsheetEntryGrid({
         // Surface the vendor's registered copies on the row (read-only,
         // `inherited`). The backend duplicates them onto the entry on save.
         const vendorDocs = (line.documents ?? []).filter(
-          (d) => d.doc_type === "aadhar_gst_copy" || d.doc_type === "agreement_copy",
+          (d) => d.doc_type === "aadhar_gst_copy" || d.doc_type === "agreement_copy" || d.doc_type === "cancelled_cheque",
         );
         const ownDocs = r.documents.filter((d) => !d.inherited);
         const mergedDocs: RowDoc[] = [
@@ -353,9 +336,19 @@ export function SpreadsheetEntryGrid({
           vendor_name: r.vendor_name || line.vendor_name || "",
           pan_number: r.pan_number || line.pan_number || "",
           gst_number: r.gst_number || line.gst_number || "",
+          contact_number: r.contact_number || line.contact_number || "",
+          email: r.email || line.email || "",
+          hsn_code: r.hsn_code || line.hsn_code || "",
           bank_account_name: r.bank_account_name || line.bank_account_name || "",
           bank_account_number: r.bank_account_number || line.bank_account_number || "",
           ifsc_code: r.ifsc_code || line.ifsc_code || "",
+          // Inventory vendors carry tax rates + a unit price → prefill the PR's
+          // tax rates and Total Bill (vendor-registration lines have these at 0).
+          cgst_rate: r.cgst_rate || num((line as any).cgst_rate),
+          sgst_rate: r.sgst_rate || num((line as any).sgst_rate),
+          igst_rate: r.igst_rate || num((line as any).igst_rate),
+          total_bill_amount: r.total_bill_amount
+            ?? (num((line as any).no_of_units) * num((line as any).rate) || null),
           documents: mergedDocs,
           has_aadhar_gst_copy: r.has_aadhar_gst_copy || vendorDocs.some((d) => d.doc_type === "aadhar_gst_copy"),
           has_agreement_copy: r.has_agreement_copy || vendorDocs.some((d) => d.doc_type === "agreement_copy"),
@@ -671,7 +664,13 @@ export function SpreadsheetEntryGrid({
     { key: "igst_amt", header: "IGST ₹", type: "computed", width: 110, format: inr,
       compute: (r) => round2(num(r.amount_to_be_paid) * num(r.igst_rate) / 100) },
     { key: "tds_rate", header: "TDS %", type: "select", width: 90, numeric: true,
-      placeholder: "0", options: () => [0, 1, 2, 5, 10] },
+      placeholder: "0",
+      // A vendor whose PAN/Aadhar is "Not Linked" gets the extra 20% TDS slab.
+      options: (r) => {
+        const line = lines.find((l) => l.id === r.budget_line_id);
+        const notLinked = (line?.pan_aadhar_link_status ?? "").toLowerCase() === "not linked";
+        return notLinked ? [0, 1, 2, 5, 10, 20] : [0, 1, 2, 5, 10];
+      } },
     { key: "tds_amt", header: "TDS Amt", type: "computed", width: 120, format: inr,
       compute: (r) => round2(num(r.amount_to_be_paid) * num(r.tds_rate) / 100) },
     { key: "net_payable", header: "Net Payable", type: "computed", width: 130, format: inr,
@@ -705,10 +704,10 @@ export function SpreadsheetEntryGrid({
   // local edit. Cleared for an entry once its row is persisted via Save all.
   const dirtyFields = useRef<Map<string, Set<string>>>(new Map());
 
-  // budget_line_id is no longer required up front — a typed-but-new Party Name
-  // gets its budget line created at Save time (see ensureBudgetLine). Head + Sub
-  // are still required because a budget line can't be created without them.
+  // Register-only: a row is saveable only when it references a registered
+  // vendor (budget_line_id set by picking from the Vendor dropdown).
   const canCreate = (r: Row) =>
+    !!r.budget_line_id &&
     !!r.head_of_expense && !!r.sub_head_of_expense && !!r.particular_name.trim() &&
     !!r.description.trim() && num(r.total_bill_amount) > 0;
 
@@ -758,6 +757,9 @@ export function SpreadsheetEntryGrid({
       ifsc_code: r.ifsc_code,
       pan_number: r.pan_number,
       gst_number: r.gst_number,
+      contact_number: r.contact_number,
+      email: r.email,
+      hsn_code: r.hsn_code,
       remarks: r.remarks || "",
       has_bill_copy: r.documents.some((d) => d.doc_type === "bill_copy"),
       has_aadhar_gst_copy: r.documents.some((d) => d.doc_type === "aadhar_gst_copy"),
@@ -837,6 +839,9 @@ export function SpreadsheetEntryGrid({
           ifsc_code: remote.ifsc_code ?? "",
           pan_number: remote.pan_number ?? "",
           gst_number: remote.gst_number ?? "",
+          contact_number: remote.contact_number ?? "",
+          email: remote.email ?? "",
+          hsn_code: remote.hsn_code ?? "",
           remarks: remote.remarks ?? "",
           payment_mode: remote.payment_mode ?? "cash",
           has_bill_copy: !!remote.has_bill_copy,
@@ -878,6 +883,9 @@ export function SpreadsheetEntryGrid({
         ifsc_code: remote.ifsc_code ?? prev[idx].ifsc_code,
         pan_number: remote.pan_number ?? prev[idx].pan_number,
         gst_number: remote.gst_number ?? prev[idx].gst_number,
+        contact_number: remote.contact_number ?? prev[idx].contact_number,
+        email: remote.email ?? prev[idx].email,
+        hsn_code: remote.hsn_code ?? prev[idx].hsn_code,
         remarks: remote.remarks ?? prev[idx].remarks,
         payment_mode: remote.payment_mode ?? prev[idx].payment_mode,
         has_bill_copy: typeof remote.has_bill_copy === "boolean" ? remote.has_bill_copy : prev[idx].has_bill_copy,
@@ -961,9 +969,10 @@ export function SpreadsheetEntryGrid({
     // from the columns (see comment by `description` column); it's not listed
     // here and is auto-populated from `particular_name` in the save payload.
     const REQUIRED: { field: keyof Row; label: string; missing: (r: Row) => boolean }[] = [
+      // Register-only: the Vendor must be picked from the registry (sets budget_line_id).
+      { field: "particular_name",     label: "registered Vendor", missing: (r) => !r.budget_line_id },
       { field: "head_of_expense",     label: "Head of Expense", missing: (r) => !r.head_of_expense },
       { field: "sub_head_of_expense", label: "Sub-Head",        missing: (r) => !r.sub_head_of_expense },
-      { field: "particular_name",     label: "Vendor Name",     missing: (r) => !r.particular_name.trim() },
       { field: "description",         label: "Description",     missing: (r) => !r.description.trim() },
       { field: "total_bill_amount",   label: "Total Bill > 0",  missing: (r) => num(r.total_bill_amount) <= 0 },
     ];
@@ -996,28 +1005,11 @@ export function SpreadsheetEntryGrid({
     }
 
     setSaving(true);
-    // Auto-create budget lines for typed-but-new Party Names at save time. A
-    // per-save cache dedupes the same (head|sub|party) so it's created once.
-    let createdLines = 0;
-    const lineIdCache = new Map<string, string>();
+    // Vendors are register-only: every saveable row already carries a
+    // budget_line_id (enforced in validation). We never create a vendor here.
     const resolvePayload = async (r: Row) => {
-      let budgetLineId = r.budget_line_id;
+      const budgetLineId = r.budget_line_id;
       const typedBudget = r.budget_allocated === null || r.budget_allocated === undefined ? null : num(r.budget_allocated);
-      if (!budgetLineId && r.head_of_expense && r.sub_head_of_expense && r.particular_name.trim()) {
-        const cacheKey = `${r.head_of_expense}|${r.sub_head_of_expense}|${r.particular_name.trim().toLowerCase()}`;
-        const cached = lineIdCache.get(cacheKey);
-        if (cached) {
-          budgetLineId = cached;
-        } else {
-          // Seed the new line with the budget the user typed in the BUDGET cell.
-          const { line, created } = await ensureBudgetLine(
-            r.head_of_expense, r.sub_head_of_expense, r.particular_name, typedBudget ?? 0,
-          );
-          budgetLineId = line.id;
-          lineIdCache.set(cacheKey, line.id);
-          if (created) createdLines += 1;
-        }
-      }
       // Push an edited BUDGET back to the existing budget line so the Movie
       // Budget page / breakdown rollups reflect it. Only when the typed value
       // differs from the line's current budgeted_amount (avoids redundant PATCH
@@ -1066,10 +1058,6 @@ export function SpreadsheetEntryGrid({
         } catch (err: any) {
           toast.error(err?.message || "A row could not be saved");
         }
-      }
-
-      if (createdLines > 0) {
-        toast.success(`Created ${createdLines} new budget line${createdLines === 1 ? "" : "s"}`);
       }
 
       // 3. Bundle every unstamped entry on this date into a new PR. Gated

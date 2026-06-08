@@ -1,15 +1,12 @@
 "use client";
 
 import { ProtectedRoute } from "@/app/ProtectedRoute";
-import { PRInbox } from "@/app/pages/shared/PRInbox";
+import { RoleProjectPicker } from "@/app/components/shared/RoleProjectPicker";
 
-export default function FinanceControllerHomePage() {
+export default function RoleHomePage() {
   return (
     <ProtectedRoute allowedRoles={["finance_controller"]}>
-      <PRInbox
-        title="Finance Controller Inbox"
-        description="PRs awaiting Finance Controller approval across all projects."
-      />
+      <RoleProjectPicker basePath="/finance-controller" />
     </ProtectedRoute>
   );
 }

@@ -79,6 +79,7 @@ export const SUBHEADS: Record<string, string[]> = {
     "MESS BILL",
     "MOVIE INSURANCE",
     "OFFICE EXPENSES",
+    "OFFICE PURCHASE",
     "ONLINE EDITOR PAYMENT",
     "PICTURE VEHICLES HIRE",
     "PICTURE VEHICLES DRIVER BATTAS",
@@ -170,5 +171,17 @@ export interface BudgetLine {
   entry_count: number;
   /** Vendor-registration extras. */
   pan_aadhar_link_status?: string;
+  contact_number?: string;
+  email?: string;
+  hsn_code?: string;
+  /** Inventory-registry extras (kind="inventory"). */
+  kind?: string;
+  aadhar_number?: string;
+  cgst_rate?: number | string;
+  sgst_rate?: number | string;
+  igst_rate?: number | string;
+  unit?: string | null;
+  no_of_units?: number | string | null;
+  rate?: number | string | null;
   documents?: { id: string; doc_type: string; file_name: string }[];
 }

@@ -1,15 +1,12 @@
 "use client";
 
 import { ProtectedRoute } from "@/app/ProtectedRoute";
-import { PRInbox } from "@/app/pages/shared/PRInbox";
+import { RoleProjectPicker } from "@/app/components/shared/RoleProjectPicker";
 
-export default function CeoHomePage() {
+export default function RoleHomePage() {
   return (
     <ProtectedRoute allowedRoles={["ceo"]}>
-      <PRInbox
-        title="CEO Inbox"
-        description="PRs awaiting CEO sign-off across all projects."
-      />
+      <RoleProjectPicker basePath="/ceo" />
     </ProtectedRoute>
   );
 }

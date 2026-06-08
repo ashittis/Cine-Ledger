@@ -1,214 +1,452 @@
-﻿"use client";
+"use client";
 
-import { useEffect, useState } from "react";
-import { useParams, useRouter } from "next/navigation";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useParams } from "next/navigation";
 import { api } from "@/app/lib/api";
-import { AmountDisplay } from "@/app/components/shared/AmountDisplay";
-import { formatEntryNumber } from "@/app/lib/formatters";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/app/components/ui/tabs";
-import { Package } from "lucide-react";
-import { SheetViewport } from "@/app/components/shared/sheet/SheetViewport";
-import { useResizableColumns } from "@/app/components/shared/sheet/useResizableColumns";
-import { useResizableRows } from "@/app/components/shared/sheet/useResizableRows";
+import { useAuth } from "@/app/context/AuthContext";
+import { useProjectTaxonomy } from "@/app/hooks/useProjectTaxonomy";
+import { useAutoSave } from "@/app/hooks/useAutoSave";
+import { useConfirm } from "@/app/context/ConfirmDialog";
+import { ProjectWorkspaceHeader } from "@/app/components/shared/ProjectWorkspaceHeader";
+import { EditableSheet, type SheetColumn } from "@/app/components/shared/EditableSheet";
+import { TaxonomyDropdown } from "@/app/components/shared/TaxonomyDropdown";
+import { DocumentViewer } from "@/app/components/shared/DocumentViewer";
+import { Dialog, DialogContent, DialogTitle } from "@/app/components/ui/dialog";
+import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/app/components/ui/tabs";
+import { Button } from "@/app/components/ui/button";
+import { toast } from "sonner";
+import { Plus, Save, Trash2, Upload, Loader2, FileText, X, PackagePlus, Clock } from "lucide-react";
 
-const INV_COL_IDS = ["entry_number", "description", "vendor", "category", "amount"];
-const INV_COL_DEFAULTS: Record<string, number> = {
-  entry_number: 80, description: 280, vendor: 180, category: 140, amount: 130,
+const num = (v: unknown) => (v === null || v === undefined || v === "" ? 0 : Number(v) || 0);
+const round2 = (n: number) => Math.round(n * 100) / 100;
+const fmtPlain = (v: number | null) => (v === null || v === undefined ? "" : String(round2(Number(v))));
+
+// Same GST slabs as the PR sheet.
+const CGST_OPTS = [0, 2.5, 6, 9, 14];
+const IGST_OPTS = [0, 5, 12, 18, 28];
+
+interface VendorDoc { id: string; doc_type: string; file_name: string }
+
+interface BudgetLineApi {
+  id: string;
+  head_of_expense: string;
+  sub_head_of_expense: string;
+  particular_name: string;
+  budgeted_amount: number | string;
+  unit?: string | null;
+  no_of_units?: number | string | null;
+  rate?: number | string | null;
+  cgst_rate?: number | string;
+  sgst_rate?: number | string;
+  igst_rate?: number | string;
+  bank_account_name: string;
+  bank_account_number: string;
+  ifsc_code: string;
+  pan_number: string;
+  aadhar_number?: string;
+  note?: string | null;
+  documents?: VendorDoc[];
+}
+
+interface InvRow {
+  _key: number;
+  id?: string;
+  head_of_expense: string;
+  sub_head_of_expense: string;
+  particular_name: string;     // = vendor name
+  budgeted_amount: number | null;
+  unit: string;                // Unit / Description
+  no_of_units: number | null;
+  rate: number | null;
+  cgst_rate: number;
+  sgst_rate: number;
+  igst_rate: number;
+  note: string;                // Remarks
+  bank_account_name: string;
+  bank_account_number: string;
+  ifsc_code: string;
+  pan_number: string;
+  aadhar_number: string;
+  documents: VendorDoc[];
+}
+
+let _seq = 1;
+
+const fromLine = (l: BudgetLineApi): InvRow => ({
+  _key: _seq++,
+  id: l.id,
+  head_of_expense: l.head_of_expense,
+  sub_head_of_expense: l.sub_head_of_expense,
+  particular_name: l.particular_name,
+  budgeted_amount: Number(l.budgeted_amount),
+  unit: l.unit || "",
+  no_of_units: l.no_of_units !== null && l.no_of_units !== undefined ? Number(l.no_of_units) : null,
+  rate: l.rate !== null && l.rate !== undefined ? Number(l.rate) : null,
+  cgst_rate: Number(l.cgst_rate ?? 0),
+  sgst_rate: Number(l.sgst_rate ?? 0),
+  igst_rate: Number(l.igst_rate ?? 0),
+  note: l.note || "",
+  bank_account_name: l.bank_account_name || "",
+  bank_account_number: l.bank_account_number || "",
+  ifsc_code: l.ifsc_code || "",
+  pan_number: l.pan_number || "",
+  aadhar_number: l.aadhar_number || "",
+  documents: Array.isArray(l.documents) ? l.documents : [],
+});
+
+const blankRow = (): InvRow => ({
+  _key: _seq++,
+  head_of_expense: "", sub_head_of_expense: "", particular_name: "",
+  budgeted_amount: null, unit: "", no_of_units: null, rate: null,
+  cgst_rate: 0, sgst_rate: 0, igst_rate: 0, note: "",
+  bank_account_name: "", bank_account_number: "", ifsc_code: "",
+  pan_number: "", aadhar_number: "", documents: [],
+});
+
+const priceOf = (r: InvRow) => round2(num(r.no_of_units) * num(r.rate));
+const totalPriceOf = (r: InvRow) => {
+  const p = priceOf(r);
+  return round2(p + p * (num(r.cgst_rate) + num(r.sgst_rate) + num(r.igst_rate)) / 100);
 };
 
-interface InventoryItem {
-  id: string;
-  entry_number: number;
-  description: string;
-  vendor_name: string;
-  category: string;
-  department: string;
-  net_payable: number;
-  status: string;
-}
+const buildBody = (r: InvRow): Record<string, unknown> => ({
+  kind: "inventory",
+  head_of_expense: r.head_of_expense,
+  sub_head_of_expense: r.sub_head_of_expense,
+  particular_name: r.particular_name.trim(),
+  vendor_name: r.particular_name.trim(),
+  budgeted_amount: num(r.budgeted_amount),
+  unit: r.unit,
+  no_of_units: r.no_of_units,
+  rate: r.rate,
+  cgst_rate: num(r.cgst_rate),
+  sgst_rate: num(r.sgst_rate),
+  igst_rate: num(r.igst_rate),
+  note: r.note,
+  bank_account_name: r.bank_account_name,
+  bank_account_number: r.bank_account_number,
+  ifsc_code: r.ifsc_code,
+  pan_number: r.pan_number,
+  aadhar_number: r.aadhar_number,
+});
 
-interface InventoryResponse {
-  departments: {
-    name: string;
-    items: InventoryItem[];
-    total: number;
-  }[];
-  grand_total: number;
-}
-
-interface Project {
-  id: string;
-  name: string;
-  code: string;
-}
+const canCreate = (r: InvRow) =>
+  !!r.head_of_expense && !!r.sub_head_of_expense && !!r.particular_name.trim();
 
 export function InventoryView() {
+  const { user } = useAuth();
+  const confirm = useConfirm();
   const { projectId } = useParams() as { projectId: string };
-  const router = useRouter();
-  const [data, setData] = useState<InventoryResponse | null>(null);
-  const [project, setProject] = useState<Project | null>(null);
-  const [loading, setLoading] = useState(true);
+  const backHref = user?.role === "accounts_team" ? "/accounts-team" : "/accountant";
+  const taxonomy = useProjectTaxonomy(projectId);
 
-  useEffect(() => {
+  const [tab, setTab] = useState<string>("register");
+  const [savedRows, setSavedRows] = useState<InvRow[]>([]);
+  const [draftRows, setDraftRows] = useState<InvRow[]>(() => Array.from({ length: 5 }, blankRow));
+  const [loading, setLoading] = useState(true);
+  const [savingList, setSavingList] = useState(false);
+  const [viewDocId, setViewDocId] = useState<string | null>(null);
+  const [busyDoc, setBusyDoc] = useState<Set<string>>(new Set());
+  // Aadhar/GST files chosen on an unsaved draft row — held until the row
+  // auto-creates (gets an id), then flushed to the upload endpoint.
+  const queuedDocs = useRef<Map<number, File>>(new Map());
+  const [queuedTick, setQueuedTick] = useState(0);
+
+  const draftRef = useRef<InvRow[]>(draftRows);
+  const savedRef = useRef<InvRow[]>(savedRows);
+  useEffect(() => { draftRef.current = draftRows; }, [draftRows]);
+  useEffect(() => { savedRef.current = savedRows; }, [savedRows]);
+  const creating = useRef<Set<number>>(new Set());
+  const autosave = useAutoSave({ debounceMs: 600 });
+
+  const load = useCallback(async () => {
     if (!projectId) return;
-    api.get<Project>(`/projects/${projectId}`).then(setProject).catch(() => {});
-    api.get<InventoryResponse>(`/projects/${projectId}/inventory`)
-      .then(setData)
-      .catch(() => {})
-      .finally(() => setLoading(false));
+    setLoading(true);
+    try {
+      const lines = await api.get<BudgetLineApi[]>(`/projects/${projectId}/budget-lines?kind=inventory`);
+      setSavedRows(lines.map(fromLine));
+    } catch {
+      setSavedRows([]);
+    } finally {
+      setLoading(false);
+    }
   }, [projectId]);
 
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center h-64 text-gray-400 text-sm">
-        Loading inventory…
-      </div>
-    );
-  }
+  useEffect(() => { load(); }, [load]);
 
-  const departments = data?.departments ?? [];
+  const patchRow = (key: number, mut: (r: InvRow) => InvRow) => {
+    setDraftRows((p) => p.map((r) => (r._key === key ? mut(r) : r)));
+    setSavedRows((p) => p.map((r) => (r._key === key ? mut(r) : r)));
+  };
+
+  const scheduleSave = useCallback((rowKey: number) => {
+    autosave.schedule(rowKey, async () => {
+      const r = draftRef.current.find((x) => x._key === rowKey) ?? savedRef.current.find((x) => x._key === rowKey);
+      if (!r) return;
+      if (r.id) {
+        await api.patch(`/budget-lines/${r.id}`, buildBody(r));
+        return;
+      }
+      if (creating.current.has(rowKey) || !canCreate(r)) return;
+      creating.current.add(rowKey);
+      try {
+        const out = await api.post<BudgetLineApi>(`/projects/${projectId}/budget-lines`, buildBody(r));
+        setDraftRows((prev) => prev.map((x) => (x._key === rowKey ? { ...x, id: out.id } : x)));
+        // Flush an Aadhar/GST copy the user queued before the row had an id.
+        const queued = queuedDocs.current.get(rowKey);
+        if (queued) {
+          queuedDocs.current.delete(rowKey);
+          setQueuedTick((t) => t + 1);
+          const busyKey = `${rowKey}:aadhar_gst_copy`;
+          setBusyDoc((s) => new Set(s).add(busyKey));
+          try {
+            const fd = new FormData();
+            fd.append("file", queued);
+            fd.append("doc_type", "aadhar_gst_copy");
+            const created = await api.upload<VendorDoc>(`/budget-lines/${out.id}/documents`, fd);
+            patchRow(rowKey, (x) => ({ ...x, documents: [...x.documents.filter((d) => d.doc_type !== "aadhar_gst_copy"), created] }));
+          } catch (err) {
+            toast.error(err instanceof Error ? err.message : "Aadhar/GST copy upload failed");
+          } finally {
+            setBusyDoc((s) => { const n = new Set(s); n.delete(busyKey); return n; });
+          }
+        }
+      } finally {
+        creating.current.delete(rowKey);
+      }
+    });
+  }, [autosave, projectId]);
+
+  const onCellChange = useCallback((rowKey: number | string, field: string, value: unknown) => {
+    const key = typeof rowKey === "number" ? rowKey : Number(rowKey);
+    patchRow(key, (r) =>
+      field === "head_of_expense" && value !== r.head_of_expense
+        ? { ...r, head_of_expense: String(value ?? ""), sub_head_of_expense: "" }
+        : ({ ...r, [field]: value } as InvRow),
+    );
+    queueMicrotask(() => scheduleSave(key));
+  }, [scheduleSave]);
+
+  const addDraftRows = () => setDraftRows((p) => [...p, ...Array.from({ length: 5 }, blankRow)]);
+
+  const onDeleteRow = useCallback(async (r: InvRow) => {
+    const ok = await confirm({
+      title: "Delete this inventory item?",
+      description: r.id ? `"${r.particular_name || "Item"}" will be removed.` : "This unsaved row will be discarded.",
+      confirmLabel: "Delete", tone: "destructive",
+    });
+    if (!ok) return;
+    if (r.id) {
+      try {
+        await api.delete(`/budget-lines/${r.id}`);
+        toast.success("Inventory item deleted");
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : "Delete failed (item may have linked entries)");
+        return;
+      }
+    }
+    setDraftRows((p) => p.filter((x) => x._key !== r._key));
+    setSavedRows((p) => p.filter((x) => x._key !== r._key));
+  }, [confirm]);
+
+  const flushAndSave = async () => {
+    setSavingList(true);
+    try {
+      for (const r of draftRef.current) {
+        if (!r.id && canCreate(r) && !creating.current.has(r._key)) scheduleSave(r._key);
+      }
+      await autosave.flushAll();
+      toast.success("All changes saved");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Save failed");
+    } finally {
+      setSavingList(false);
+    }
+  };
+
+  // ── Aadhar/GST copy upload/view/delete (needs a saved row id) ─────────────
+  const uploadDoc = useCallback(async (row: InvRow, file: File) => {
+    if (!row.id) {
+      toast.message("Fill Vendor Name, Head and Sub Head first — the item saves automatically, then upload.");
+      return;
+    }
+    const busyKey = `${row._key}:aadhar_gst_copy`;
+    setBusyDoc((s) => new Set(s).add(busyKey));
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      fd.append("doc_type", "aadhar_gst_copy");
+      const created = await api.upload<VendorDoc>(`/budget-lines/${row.id}/documents`, fd);
+      patchRow(row._key, (r) => ({ ...r, documents: [...r.documents.filter((d) => d.doc_type !== "aadhar_gst_copy"), created] }));
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Upload failed");
+    } finally {
+      setBusyDoc((s) => { const n = new Set(s); n.delete(busyKey); return n; });
+    }
+  }, []);
+
+  const deleteDoc = useCallback(async (row: InvRow, doc: VendorDoc) => {
+    try {
+      await api.delete(`/documents/${doc.id}`);
+      patchRow(row._key, (r) => ({ ...r, documents: r.documents.filter((d) => d.id !== doc.id) }));
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not delete document");
+    }
+  }, []);
+
+  const renderDocCell = useCallback((row: InvRow) => {
+    const doc = row.documents.find((d) => d.doc_type === "aadhar_gst_copy");
+    const busyKey = `${row._key}:aadhar_gst_copy`;
+    if (busyDoc.has(busyKey)) {
+      return <span className="inline-flex items-center gap-1 text-[12px] text-muted-foreground"><Loader2 size={12} className="animate-spin" /> Uploading…</span>;
+    }
+    if (doc) {
+      return (
+        <span className="inline-flex items-center gap-1.5">
+          <button type="button" onClick={() => setViewDocId(doc.id)}
+            className="text-emerald-700 hover:underline text-[12px] font-medium inline-flex items-center gap-1">
+            <FileText size={12} /> View
+          </button>
+          <button type="button" onClick={() => deleteDoc(row, doc)} title="Remove"
+            className="text-muted-foreground hover:text-destructive">
+            <X size={12} />
+          </button>
+        </span>
+      );
+    }
+    // Draft row without an id yet: let the user pick a file now; it is queued
+    // and uploaded automatically once the row auto-saves and gets an id.
+    if (!row.id) {
+      const queued = queuedDocs.current.get(row._key);
+      if (queued) {
+        return (
+          <span className="inline-flex items-center gap-1.5 max-w-[190px]">
+            <span className="truncate text-[12px] text-amber-700" title={`${queued.name} — uploads when the row saves`}>
+              <Clock size={11} className="inline mr-1 -mt-0.5" />{queued.name}
+            </span>
+            <button type="button" title="Remove"
+              onClick={() => { queuedDocs.current.delete(row._key); setQueuedTick((t) => t + 1); }}
+              className="text-muted-foreground hover:text-destructive">
+              <X size={12} />
+            </button>
+          </span>
+        );
+      }
+      return (
+        <label className="inline-flex items-center gap-1 text-[12px] text-primary cursor-pointer hover:underline">
+          <Upload size={12} /> Upload
+          <input type="file" accept="image/*,.pdf,.doc,.docx" className="hidden"
+            onChange={(e) => { const f = e.target.files?.[0]; if (f) { queuedDocs.current.set(row._key, f); setQueuedTick((t) => t + 1); } e.target.value = ""; }} />
+        </label>
+      );
+    }
+    return (
+      <label className="inline-flex items-center gap-1 text-[12px] text-primary cursor-pointer hover:underline">
+        <Upload size={12} /> Upload
+        <input type="file" accept="image/*,.pdf,.doc,.docx" className="hidden"
+          onChange={(e) => { const f = e.target.files?.[0]; if (f) void uploadDoc(row, f); e.target.value = ""; }} />
+      </label>
+    );
+  }, [busyDoc, deleteDoc, uploadDoc, queuedTick]);
+
+  const columns = useMemo<SheetColumn<InvRow>[]>(() => [
+    { key: "particular_name", header: "Vendor Name", type: "text", width: 200, placeholder: "Vendor name…", cellClass: "font-semibold" },
+    { key: "head_of_expense", header: "Head of Expenses", type: "select", width: 190, placeholder: "Select head…", options: () => taxonomy.heads,
+      renderEdit: (row, value, onChange) => (
+        <TaxonomyDropdown bare value={typeof value === "string" ? value : ""} options={taxonomy.heads}
+          onChange={(next) => onChange(next)} onAdd={async (name, phase) => { await taxonomy.addHead(name, phase); }}
+          placeholder="Select head…" addLabel="head of expense" requirePhaseOnAdd />
+      ) },
+    { key: "sub_head_of_expense", header: "Sub Head of Expenses", type: "select", width: 200, placeholder: "Select sub-head…", options: (r) => taxonomy.getSubheads(r.head_of_expense),
+      renderEdit: (row, value, onChange) => (
+        <TaxonomyDropdown bare value={typeof value === "string" ? value : ""} options={taxonomy.getSubheads(row.head_of_expense)}
+          onChange={(next) => onChange(next)} onAdd={row.head_of_expense ? async (name) => { await taxonomy.addSubhead(row.head_of_expense, name); } : undefined}
+          placeholder={row.head_of_expense ? "Select sub-head…" : "Pick head first"} addLabel="sub head" disabled={!row.head_of_expense} />
+      ) },
+    { key: "budgeted_amount", header: "Budget", type: "number", width: 130, placeholder: "0" },
+    { key: "unit", header: "Unit / Description", type: "text", width: 190, placeholder: "e.g. pieces / metres" },
+    { key: "no_of_units", header: "No. of Units", type: "number", width: 120, placeholder: "0" },
+    { key: "rate", header: "Rate of Unit", type: "number", width: 130, placeholder: "0" },
+    { key: "price", header: "Price", type: "computed", width: 130, format: fmtPlain, compute: (r) => priceOf(r) },
+    { key: "cgst_rate", header: "CGST %", type: "select", width: 90, numeric: true, placeholder: "0", options: () => CGST_OPTS },
+    { key: "sgst_rate", header: "SGST %", type: "select", width: 90, numeric: true, placeholder: "0", options: () => CGST_OPTS },
+    { key: "igst_rate", header: "IGST %", type: "select", width: 90, numeric: true, placeholder: "0", options: () => IGST_OPTS },
+    { key: "total_price", header: "Total Price", type: "computed", width: 140, format: fmtPlain, compute: (r) => totalPriceOf(r), cellClass: "font-semibold" },
+    { key: "note", header: "Remarks", type: "text", width: 200, placeholder: "Remarks…" },
+    { key: "bank_account_name", header: "Beneficiary Account Name", type: "text", width: 210 },
+    { key: "bank_account_number", header: "Beneficiary Account Number", type: "text", width: 220 },
+    { key: "ifsc_code", header: "Beneficiary IFSC Code", type: "text", width: 180 },
+    { key: "pan_number", header: "PAN Number", type: "text", width: 150 },
+    { key: "aadhar_number", header: "Aadhar Number", type: "text", width: 160 },
+    { key: "_aadhar_gst_copy", header: "Aadhar / GST Certificate Copy", type: "action", width: 210, render: (r) => renderDocCell(r) },
+    { key: "_actions", header: "", type: "action", width: 48,
+      render: (r) => (
+        <button onClick={() => onDeleteRow(r)} title="Delete item"
+          className="h-7 w-7 inline-flex items-center justify-center rounded hover:bg-secondary text-muted-foreground hover:text-destructive">
+          <Trash2 size={14} />
+        </button>
+      ) },
+  ], [taxonomy, renderDocCell, onDeleteRow]);
 
   return (
     <div className="flex flex-col h-full">
-      {/* Header */}
-      <div className="px-5 py-4 border-b bg-white flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <Package size={18} className="text-foreground" />
-          <div>
-            <h1 className="text-base font-semibold text-foreground">Inventory</h1>
-            {project && (
-              <p className="text-xs text-gray-400 mt-0.5">{project.code} — {project.name}</p>
-            )}
-          </div>
+      <ProjectWorkspaceHeader
+        projectId={projectId}
+        backHref={backHref}
+        actions={
+          <Button size="sm" disabled={savingList} onClick={flushAndSave}>
+            <Save size={14} strokeWidth={1.5} /> {savingList ? "Saving…" : "Save all"}
+          </Button>
+        }
+      />
+
+      <Tabs value={tab} onValueChange={(v) => { setTab(v); if (v === "list") load(); }} className="flex-1 min-h-0 flex flex-col">
+        <div className="px-6 pt-3 border-b bg-card flex-shrink-0">
+          <TabsList className="bg-transparent gap-1">
+            <TabsTrigger value="register" className="text-[13px]"><PackagePlus size={14} className="mr-1.5" /> Register item</TabsTrigger>
+            <TabsTrigger value="list" className="text-[13px]">
+              Registered items
+              <span className="ml-1.5 text-[11px] text-muted-foreground font-mono tabular-nums">{savedRows.length}</span>
+            </TabsTrigger>
+          </TabsList>
         </div>
-        {data && (
-          <div className="text-right">
-            <p className="text-xs text-gray-400">Grand Total (Released)</p>
-            <AmountDisplay amount={data.grand_total} className="text-sm font-semibold" />
-          </div>
-        )}
-      </div>
 
-      {/* Content */}
-      <div className="flex-1 overflow-y-auto p-5">
-        {departments.length === 0 ? (
-          <div className="flex flex-col items-center justify-center h-48">
-            <Package size={36} className="text-gray-200 mb-3" />
-            <p className="text-sm text-gray-400">No approved inventory entries yet.</p>
-            <p className="text-xs text-gray-300 mt-1">
-              Entries appear here once approved or payment is released.
-            </p>
+        <TabsContent value="register" className="flex-1 min-h-0 m-0 flex flex-col">
+          <div className="px-6 py-2 border-b bg-card flex items-center gap-3 flex-shrink-0">
+            <span className="text-[12px] text-muted-foreground">
+              Fill a row to register an inventory vendor/item — it saves once Vendor Name, Head and Sub Head are set; Price & Total Price compute automatically. It then becomes selectable in New Payment Requisition.
+            </span>
+            <Button variant="outline" size="sm" className="ml-auto" onClick={addDraftRows}>
+              <Plus size={14} /> Add rows
+            </Button>
           </div>
-        ) : (
-          <Tabs defaultValue={departments[0]?.name}>
-            <TabsList className="mb-4 flex-wrap h-auto gap-1">
-              {departments.map((dept) => (
-                <TabsTrigger key={dept.name} value={dept.name} className="text-xs">
-                  {dept.name || "General"}
-                  <span className="ml-1.5 text-gray-400">({dept.items.length})</span>
-                </TabsTrigger>
-              ))}
-            </TabsList>
+          <div className="flex-1 min-h-0">
+            <EditableSheet<InvRow> columns={columns} rows={draftRows} rowKey={(r) => r._key} onCellChange={onCellChange} storageKey="inventory-register" />
+          </div>
+        </TabsContent>
 
-            {departments.map((dept) => (
-              <TabsContent key={dept.name} value={dept.name}>
-                <DepartmentTable dept={dept} onItemClick={(id) => router.push(`/entries/${id}`)} />
-              </TabsContent>
-            ))}
-          </Tabs>
-        )}
-      </div>
+        <TabsContent value="list" className="flex-1 min-h-0 m-0">
+          {loading ? (
+            <div className="flex items-center justify-center h-40 text-muted-foreground text-[13px]">Loading…</div>
+          ) : savedRows.length === 0 ? (
+            <div className="flex flex-col items-center justify-center h-48 gap-2 text-muted-foreground">
+              <p className="text-sm">No inventory items registered yet.</p>
+              <Button variant="outline" size="sm" onClick={() => setTab("register")}>
+                <PackagePlus size={14} /> Register your first item
+              </Button>
+            </div>
+          ) : (
+            <EditableSheet<InvRow> columns={columns} rows={savedRows} rowKey={(r) => r._key} onCellChange={onCellChange} storageKey="inventory-list" />
+          )}
+        </TabsContent>
+      </Tabs>
+
+      <Dialog open={!!viewDocId} onOpenChange={(v) => !v && setViewDocId(null)}>
+        <DialogContent aria-describedby={undefined} className="sm:max-w-[820px] h-[80vh] p-0 gap-0 flex flex-col overflow-hidden">
+          <DialogTitle className="sr-only">Document preview</DialogTitle>
+          {viewDocId && <DocumentViewer docId={viewDocId} />}
+        </DialogContent>
+      </Dialog>
     </div>
-  );
-}
-
-function DepartmentTable({
-  dept,
-  onItemClick,
-}: {
-  dept: InventoryResponse["departments"][number];
-  onItemClick: (id: string) => void;
-}) {
-  const colResize = useResizableColumns({
-    storageKey: "inventory-view",
-    columnIds: INV_COL_IDS,
-    defaultWidths: INV_COL_DEFAULTS,
-  });
-  const rowResize = useResizableRows({
-    storageKey: "inventory-view",
-    defaultHeight: 40,
-  });
-
-  return (
-    <SheetViewport storageKey="inventory-view">
-      <div className="bg-white rounded-xl border border-gray-200 overflow-x-auto">
-        <table className="w-full text-sm min-w-[500px]">
-          <colgroup>{colResize.Colgroup}</colgroup>
-          <thead className="sticky top-0 z-10">
-            <tr className="border-b">
-              {[
-                { id: "entry_number", label: "#", align: "text-left" },
-                { id: "description", label: "DESCRIPTION", align: "text-left" },
-                { id: "vendor", label: "VENDOR", align: "text-left" },
-                { id: "category", label: "CATEGORY", align: "text-left" },
-                { id: "amount", label: "AMOUNT", align: "text-right" },
-              ].map((h) => (
-                <th key={h.id} className={`relative ${h.align} px-4 py-3 text-gray-400 font-medium text-xs bg-gray-50`}>
-                  {h.label}
-                  <span
-                    {...colResize.getHandleProps(h.id)}
-                    className="absolute right-0 top-0 bottom-0 w-1 cursor-col-resize hover:bg-emerald-600/40"
-                    title="Drag to resize column"
-                  />
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-gray-100">
-            {dept.items.map((item) => {
-              const rProps = rowResize.getRowProps(item.id);
-              return (
-                <tr
-                  key={item.id}
-                  className="hover:bg-gray-50/50 cursor-pointer"
-                  onClick={() => onItemClick(item.id)}
-                  style={rProps.style}
-                >
-                  <td className="relative px-4 py-3 font-mono text-gray-400 text-xs">
-                    {formatEntryNumber(item.entry_number)}
-                    <span
-                      {...rowResize.getHandleProps(item.id)}
-                      className="absolute left-0 right-0 bottom-0 h-1 cursor-row-resize hover:bg-emerald-600/40 z-10"
-                      title="Drag to resize row height"
-                      onClick={(e) => e.stopPropagation()}
-                    />
-                  </td>
-                  <td className="px-4 py-3 max-w-[30vw]">
-                    <p className="truncate font-medium text-foreground">{item.description}</p>
-                  </td>
-                  <td className="px-4 py-3 text-gray-600 truncate max-w-[20vw]">
-                    {item.vendor_name}
-                  </td>
-                  <td className="px-4 py-3 text-gray-500 text-xs">{item.category}</td>
-                  <td className="px-4 py-3 text-right">
-                    <AmountDisplay amount={item.net_payable} className="text-sm font-semibold" />
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-          <tfoot>
-            <tr className="bg-gray-50 border-t">
-              <td colSpan={4} className="px-4 py-3 text-xs font-medium text-gray-500">
-                Department Total
-              </td>
-              <td className="px-4 py-3 text-right">
-                <AmountDisplay amount={dept.total} className="text-sm font-semibold text-foreground" />
-              </td>
-            </tr>
-          </tfoot>
-        </table>
-      </div>
-    </SheetViewport>
   );
 }

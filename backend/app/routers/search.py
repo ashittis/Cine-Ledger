@@ -134,6 +134,9 @@ async def global_search(
                 Entry.bank_account_name.ilike(pattern),
                 Entry.pan_number.ilike(pattern),
                 Entry.gst_number.ilike(pattern),
+                Entry.contact_number.ilike(pattern),
+                Entry.email.ilike(pattern),
+                Entry.hsn_code.ilike(pattern),
             )
         )
         .order_by(Entry.created_at.desc())

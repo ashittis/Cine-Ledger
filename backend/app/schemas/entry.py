@@ -39,6 +39,9 @@ class EntryCreate(BaseModel):
     ifsc_code: str = ""
     pan_number: str = ""
     gst_number: str = ""
+    contact_number: str = ""
+    email: str = ""
+    hsn_code: str = ""
     remarks: str = ""
     has_bill_copy: bool = False
     has_aadhar_gst_copy: bool = False
@@ -119,6 +122,9 @@ class EntryUpdate(BaseModel):
     ifsc_code: str | None = None
     pan_number: str | None = None
     gst_number: str | None = None
+    contact_number: str | None = None
+    email: str | None = None
+    hsn_code: str | None = None
     remarks: str | None = None
     has_bill_copy: bool | None = None
     has_aadhar_gst_copy: bool | None = None
@@ -219,10 +225,14 @@ class EntryOut(BaseModel):
     ifsc_code: str
     pan_number: str
     gst_number: str
+    contact_number: str = ""
+    email: str = ""
+    hsn_code: str = ""
     remarks: str = ""
     has_bill_copy: bool
     has_aadhar_gst_copy: bool
     has_agreement_copy: bool
+    has_cancelled_cheque: bool = False
     payment_mode: PaymentMode
     status: EntryStatus
     flag_note: str | None
