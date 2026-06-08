@@ -26,21 +26,11 @@ const fmtHeaderDate = (iso: string) => {
 
 export function AccountsTeamProjectSheet() {
   const { projectId } = useParams() as { projectId: string };
+  // Always open on today's date. The user can then pick any other date from
+  // the date strip / calendar to draft or print a PR for that day.
   const [selectedDate, setSelectedDate] = useState(todayISO());
   const [refreshKey, setRefreshKey] = useState(0);
   const [project, setProject] = useState<ProjectInfo | null>(null);
-
-  // Default to the most recent date with entries if today is empty.
-  useEffect(() => {
-    if (!projectId) return;
-    api.get<{ date: string }[]>(`/projects/${projectId}/entry-dates`)
-      .then((dates) => {
-        if (dates.length > 0 && dates[0].date !== todayISO()) {
-          setSelectedDate(dates[0].date);
-        }
-      })
-      .catch(() => {});
-  }, [projectId]);
 
   // Project info powers the heading block + next PR number.
   const loadProject = useCallback(() => {

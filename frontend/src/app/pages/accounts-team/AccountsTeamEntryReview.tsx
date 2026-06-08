@@ -153,7 +153,7 @@ export function AccountsTeamEntryReview() {
 
           <div className="space-y-0 mb-6">
             <FieldRow label="Date" value={formatDate(entry.entry_date)} />
-            <FieldRow label="Party Name" value={entry.vendor_name} />
+            <FieldRow label="Vendor Name" value={entry.vendor_name} />
             <FieldRow label="Head of Expenses" value={entry.category} />
             <FieldRow label="Department" value={entry.department} />
             <FieldRow label="Payment Mode" value={entry.payment_mode?.replace("_", " ").toUpperCase()} />

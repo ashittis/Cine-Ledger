@@ -127,6 +127,14 @@ class PRRaiseRequest(BaseModel):
 # ── Output shapes ────────────────────────────────────────────────────────
 
 
+class PRLineItemDoc(BaseModel):
+    """A document attached to a PR line item — enough for the in-app PR view to
+    render a clickable view/download chip per uploaded copy."""
+    id: str
+    doc_type: str
+    file_name: str
+
+
 class PRLineItemOut(BaseModel):
     """Minimal Entry shape attached to a PR. Full Entry detail lives in the
     Entry-specific endpoints (this is intentionally slim)."""
@@ -140,11 +148,14 @@ class PRLineItemOut(BaseModel):
     department: str | None = None
     total_bill_amount: Decimal
     advance_paid: Decimal
+    balance_amt_payable: Decimal = Decimal(0)
     amount_to_be_paid: Decimal
+    pending_amount: Decimal = Decimal(0)
     gst_amount: Decimal
     tds_amount: Decimal
     net_payable: Decimal
     payment_mode: str
+    documents: list[PRLineItemDoc] = []
 
     model_config = {"from_attributes": True}
 

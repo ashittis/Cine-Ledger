@@ -113,6 +113,9 @@ class Entry(Base):
     budget_allocated: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=0, nullable=False)
     total_bill_amount: Mapped[Decimal] = mapped_column(Numeric(18, 2), nullable=False)
     advance_paid: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=0, nullable=False)
+    # Manual "Balance Amt Payable" the accountant fills in on the PR sheet
+    # (production-house template column; no longer auto-derived from bill−advance).
+    balance_amt_payable: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=0, nullable=False, server_default="0")
     amount_to_be_paid: Mapped[Decimal] = mapped_column(Numeric(18, 2), nullable=False)
     # gst_amount is the rolled-up TOTAL of the three components below.
     # Net Payable, all aggregations, and the daily sheet read this field.
@@ -170,9 +173,8 @@ class Entry(Base):
         "PaymentRequisition", foreign_keys=[payment_req_id], back_populates="line_items"
     )
 
-    @property
-    def balance_amt_payable(self) -> Decimal:
-        return (self.total_bill_amount or Decimal(0)) - (self.advance_paid or Decimal(0))
+    # balance_amt_payable is now a stored, manually-entered column (see above) —
+    # it used to be a computed (total_bill − advance) property.
 
     @property
     def net_payable(self) -> Decimal:

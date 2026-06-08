@@ -15,6 +15,8 @@ import { cn } from "@/app/components/ui/utils";
 import { SheetViewport } from "@/app/components/shared/sheet/SheetViewport";
 import { useResizableColumns } from "@/app/components/shared/sheet/useResizableColumns";
 import { useResizableRows } from "@/app/components/shared/sheet/useResizableRows";
+import { Dialog, DialogContent, DialogTitle } from "@/app/components/ui/dialog";
+import { DocumentViewer } from "@/app/components/shared/DocumentViewer";
 
 const EXPENSE_COL_IDS = [
   "entry_number", "date", "description", "category", "vendor",
@@ -24,6 +26,12 @@ const EXPENSE_COL_DEFAULTS: Record<string, number> = {
   entry_number: 56, date: 96, description: 240, category: 144,
   vendor: 160, account: 128, amount: 112, gst: 96, net: 112, mode: 128,
 };
+
+export interface DocRef {
+  id: string;
+  doc_type: string;
+  file_name: string;
+}
 
 export interface EntryRow {
   id: string;
@@ -44,6 +52,11 @@ export interface EntryRow {
   /** Payment Requisition number — set when the cashier hits "Save all" and
    * this entry is bundled into a PR. Null for unstamped drafts. */
   payment_req_no?: number | null;
+  /** Uploaded documents — used to render the doc columns in search results. */
+  documents?: DocRef[];
+  has_bill_copy?: boolean;
+  has_aadhar_gst_copy?: boolean;
+  has_agreement_copy?: boolean;
 }
 
 interface Props {
@@ -65,7 +78,17 @@ interface Props {
   groupByDate?: boolean;
   /** When true, hide the fixed-position totals bar (defaults to !groupByDate). */
   hideTotals?: boolean;
+  /** When true, append Bill / Agreement / Aadhar-GST copy columns with
+   * clickable in-app view links. Opt-in (used by the global search results). */
+  showDocColumns?: boolean;
 }
+
+/** Document columns appended when `showDocColumns` is set. */
+const DOC_COLS: { docType: string; label: string }[] = [
+  { docType: "bill_copy", label: "Bill Copy" },
+  { docType: "agreement_copy", label: "Agreement Copy" },
+  { docType: "aadhar_gst_copy", label: "Aadhar/GST Copy" },
+];
 
 function groupByDate(entries: EntryRow[]): Record<string, EntryRow[]> {
   return entries.reduce<Record<string, EntryRow[]>>((acc, e) => {
@@ -88,11 +111,14 @@ export function ExpenseSheetTable({
   selectable, selectableStatuses = ["under_review"], selectedIds, onToggleId, onToggleVisible,
   groupByDate: groupByDateProp = true,
   hideTotals,
+  showDocColumns = false,
 }: Props) {
   const router = useRouter();
   const grouped = groupByDate(entries);
   const dates = Object.keys(grouped).sort((a, b) => b.localeCompare(a));
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  // Document being previewed in the in-app viewer modal (search doc columns).
+  const [viewDocId, setViewDocId] = useState<string | null>(null);
   const totalsBarHidden = hideTotals ?? !groupByDateProp;
 
   const colResize = useResizableColumns({
@@ -166,6 +192,7 @@ export function ExpenseSheetTable({
                     <colgroup>
                       {selectable && <col style={{ width: 36 }} />}
                       {colResize.Colgroup}
+                      {showDocColumns && DOC_COLS.map((c) => <col key={c.docType} style={{ width: 130 }} />)}
                       {canEdit && <col style={{ width: 40 }} />}
                       {renderActions && <col style={{ width: 240 }} />}
                     </colgroup>
@@ -207,6 +234,14 @@ export function ExpenseSheetTable({
                               className="absolute right-0 top-0 bottom-0 w-1 cursor-col-resize hover:bg-emerald-600/40"
                               title="Drag to resize column"
                             />
+                          </th>
+                        ))}
+                        {showDocColumns && DOC_COLS.map((c) => (
+                          <th
+                            key={c.docType}
+                            className="px-3 h-8 text-[10px] uppercase tracking-[0.04em] font-medium text-muted-foreground bg-card whitespace-nowrap text-left"
+                          >
+                            {c.label}
                           </th>
                         ))}
                         {canEdit && <th className="w-10 h-8 bg-card"></th>}
@@ -284,6 +319,24 @@ export function ExpenseSheetTable({
                               <AmountDisplay amount={entry.net_payable} size="sm" className="font-medium" />
                             </td>
                             <td className="px-3 py-2.5 text-[12px] text-muted-foreground">{PAYMENT_LABELS[entry.payment_mode] || entry.payment_mode}</td>
+                            {showDocColumns && DOC_COLS.map((c) => {
+                              const doc = entry.documents?.find((d) => d.doc_type === c.docType);
+                              return (
+                                <td key={c.docType} className="px-3 py-2.5 text-[12px]" onClick={(e) => e.stopPropagation()}>
+                                  {doc ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => setViewDocId(doc.id)}
+                                      className="text-emerald-700 hover:underline font-medium"
+                                    >
+                                      View
+                                    </button>
+                                  ) : (
+                                    <span className="text-muted-foreground/50">—</span>
+                                  )}
+                                </td>
+                              );
+                            })}
                             {canEdit && (
                               <td className="px-2 py-2.5 w-10 opacity-0 group-hover:opacity-100 transition-opacity" onClick={(e) => e.stopPropagation()}>
                                 {canAct && (
@@ -361,6 +414,14 @@ export function ExpenseSheetTable({
           </div>
         </div>
       )}
+
+      {/* In-app document preview (search doc columns). */}
+      <Dialog open={!!viewDocId} onOpenChange={(v) => !v && setViewDocId(null)}>
+        <DialogContent aria-describedby={undefined} className="sm:max-w-[820px] h-[80vh] p-0 gap-0 flex flex-col overflow-hidden">
+          <DialogTitle className="sr-only">Document preview</DialogTitle>
+          {viewDocId && <DocumentViewer docId={viewDocId} />}
+        </DialogContent>
+      </Dialog>
     </TooltipProvider>
   );
 }

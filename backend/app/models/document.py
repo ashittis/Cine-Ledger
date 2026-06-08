@@ -17,8 +17,13 @@ class Document(Base):
     __tablename__ = "documents"
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
+    # A document belongs to EITHER an entry (PR line item) OR a budget line
+    # (a registered vendor). Exactly one of these is set.
     entry_id: Mapped[str | None] = mapped_column(
         String, ForeignKey("entries.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    budget_line_id: Mapped[str | None] = mapped_column(
+        String, ForeignKey("budget_lines.id", ondelete="SET NULL"), nullable=True, index=True
     )
     file_name: Mapped[str] = mapped_column(String(300), nullable=False)
     mime_type: Mapped[str] = mapped_column(String(100), nullable=False)
@@ -39,3 +44,4 @@ class Document(Base):
     uploaded_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
 
     entry: Mapped["Entry | None"] = relationship("Entry", back_populates="documents")
+    budget_line: Mapped["BudgetLine | None"] = relationship("BudgetLine", back_populates="documents")

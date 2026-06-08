@@ -25,6 +25,8 @@ class _BudgetLineBase(BaseModel):
     bank_account_name: str = ""
     bank_account_number: str = ""
     ifsc_code: str = ""
+    # Vendor-registration free-text field (e.g. "Linked" / "Not linked").
+    pan_aadhar_link_status: str = ""
     extra: dict = {}
     # UX parity with movie_budget_rows.
     color_class: str | None = None
@@ -111,6 +113,7 @@ class BudgetLineUpdate(BaseModel):
     bank_account_name: str | None = None
     bank_account_number: str | None = None
     ifsc_code: str | None = None
+    pan_aadhar_link_status: str | None = None
     extra: dict | None = None
     color_class: str | None = None
     note: str | None = None
@@ -123,9 +126,20 @@ class BudgetLineUpdate(BaseModel):
         return v
 
 
+class VendorDocOut(BaseModel):
+    """A document attached to a vendor (budget line) — enough for the Vendor
+    Registration table to render a clickable view/download chip per copy."""
+    id: str
+    doc_type: str
+    file_name: str
+
+    model_config = {"from_attributes": True}
+
+
 class BudgetLineOut(_BudgetLineBase):
     id: str
     project_id: str
+    documents: list[VendorDocOut] = []
     paid_amount: Decimal = Decimal(0)
     # Informational: Σ Cash Ledger spends (non-PR CASH-mode entries) tagged to
     # this budget line. Does NOT count toward `paid_amount` or `balance` —

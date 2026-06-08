@@ -31,7 +31,7 @@ def upload_file(file_bytes: bytes, key: str, content_type: str) -> str:
 
 def get_presigned_url(
     key: str,
-    expires_in: int = 900,
+    expires_in: int = 3600,
     *,
     response_content_type: str | None = None,
     response_disposition: str | None = None,

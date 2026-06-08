@@ -19,6 +19,8 @@ import { cn } from "@/app/components/ui/utils";
 import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from "@/app/components/ui/table";
+import { Dialog, DialogContent, DialogTitle } from "@/app/components/ui/dialog";
+import { DocumentViewer } from "@/app/components/shared/DocumentViewer";
 import { toast } from "sonner";
 import { PRApprovalTimeline, type PRApprovalStep } from "./PRApprovalTimeline";
 import { PRReturnDialog } from "./PRReturnDialog";
@@ -30,6 +32,14 @@ import { SpreadsheetEntryGrid } from "@/app/pages/accountant/SpreadsheetEntryGri
 // PyEnum.value, not name). Match those values here.
 type PRStatus = "draft" | "in_approval" | "approved" | "paid" | "returned";
 type PRType = "vendor_payment" | "advance";
+
+/** Human labels for the document doc_type values used on the Documents chips. */
+const DOC_LABELS: Record<string, string> = {
+  bill_copy: "Bill Copy",
+  agreement_copy: "Agreement Copy",
+  aadhar_gst_copy: "Aadhar/GST Copy",
+  other: "Document",
+};
 
 interface PRLineItem {
   id: string;
@@ -47,6 +57,7 @@ interface PRLineItem {
   tds_amount: string;
   net_payable: string;
   payment_mode: string;
+  documents?: { id: string; doc_type: string; file_name: string }[];
 }
 
 interface PRDetailData {
@@ -88,6 +99,8 @@ export function PRDetail({ prId, backHref, backLabel = "Back" }: Props) {
   const [returnOpen, setReturnOpen] = useState(false);
   const [paidOpen, setPaidOpen] = useState(false);
   const [recallOpen, setRecallOpen] = useState(false);
+  // Document being previewed in the in-app viewer modal.
+  const [viewDocId, setViewDocId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -340,6 +353,7 @@ export function PRDetail({ prId, backHref, backLabel = "Back" }: Props) {
                       <TableHead className="text-[10.5px] uppercase tracking-wider">Vendor</TableHead>
                       <TableHead className="text-[10.5px] uppercase tracking-wider">Category</TableHead>
                       <TableHead className="text-[10.5px] uppercase tracking-wider">Description</TableHead>
+                      <TableHead className="text-[10.5px] uppercase tracking-wider">Documents</TableHead>
                       <TableHead className="text-[10.5px] uppercase tracking-wider text-right">Components</TableHead>
                       <TableHead className="text-[10.5px] uppercase tracking-wider text-right border-l border-border">
                         Net Payable
@@ -387,6 +401,26 @@ export function PRDetail({ prId, backHref, backLabel = "Back" }: Props) {
                               {li.description}
                             </p>
                           </TableCell>
+                          {/* Documents — clickable view/download chips */}
+                          <TableCell className="py-3.5 align-top">
+                            {li.documents && li.documents.length > 0 ? (
+                              <div className="flex flex-col gap-1 items-start">
+                                {li.documents.map((d) => (
+                                  <button
+                                    key={d.id}
+                                    type="button"
+                                    onClick={() => setViewDocId(d.id)}
+                                    className="text-[11.5px] text-emerald-700 hover:underline font-medium"
+                                    title={d.file_name}
+                                  >
+                                    {DOC_LABELS[d.doc_type] ?? "Document"}
+                                  </button>
+                                ))}
+                              </div>
+                            ) : (
+                              <span className="text-muted-foreground/50 text-[12px]">—</span>
+                            )}
+                          </TableCell>
                           {/* Components: Total Bill primary, GST/TDS secondary */}
                           <TableCell className="py-3.5 align-top text-right">
                             <div className="text-[13px] tabular-nums text-foreground">
@@ -411,7 +445,7 @@ export function PRDetail({ prId, backHref, backLabel = "Back" }: Props) {
                     {/* Totals row */}
                     <TableRow className="bg-muted/40 border-t-2 border-border hover:bg-muted/40">
                       <TableCell
-                        colSpan={5}
+                        colSpan={6}
                         className="py-3.5 text-right text-[11px] uppercase tracking-wider text-muted-foreground font-medium"
                       >
                         Total Net Payable
@@ -569,6 +603,14 @@ export function PRDetail({ prId, backHref, backLabel = "Back" }: Props) {
             load();
           }}
         />
+
+        {/* In-app document preview (view + download). */}
+        <Dialog open={!!viewDocId} onOpenChange={(v) => !v && setViewDocId(null)}>
+          <DialogContent aria-describedby={undefined} className="sm:max-w-[820px] h-[80vh] p-0 gap-0 flex flex-col overflow-hidden">
+            <DialogTitle className="sr-only">Document preview</DialogTitle>
+            {viewDocId && <DocumentViewer docId={viewDocId} />}
+          </DialogContent>
+        </Dialog>
       </div>
     </div>
   );

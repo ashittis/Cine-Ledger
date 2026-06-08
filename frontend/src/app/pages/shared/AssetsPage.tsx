@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { api } from "@/app/lib/api";
 import { todayISO, formatPrNumber } from "@/app/lib/formatters";
+import { roleSegFor } from "@/app/lib/constants";
 import { useAuth } from "@/app/context/AuthContext";
 import { ProjectWorkspaceHeader } from "@/app/components/shared/ProjectWorkspaceHeader";
 import { Button } from "@/app/components/ui/button";
@@ -16,6 +17,7 @@ import { toast } from "sonner";
  * Requisition" surface until the cashier stamps them via Save All. */
 interface PrSheet {
   pr_number: number;
+  pr_id: string | null;
   entry_count: number;
   primary_date: string | null;
   last_updated: string | null;
@@ -26,6 +28,7 @@ export function AssetsPage() {
   const router = useRouter();
   const { user } = useAuth();
   const { projectId } = useParams() as { projectId: string };
+  const roleSeg = roleSegFor(user?.role);
   const backHref = user?.role === "accounts_team" ? "/accounts-team" : "/accountant";
   const [sheets, setSheets] = useState<PrSheet[]>([]);
   const [loading, setLoading] = useState(false);
@@ -99,14 +102,13 @@ export function AssetsPage() {
                   <div className="flex items-center gap-2">
                     <Button size="sm" variant="outline" className="h-7 text-xs gap-1.5"
                       onClick={() =>
-                        // The /sheet/{date} viewer lives behind the per-date
-                        // path — open the PR's primary date for an inline
-                        // preview while still letting the PR-numbered xlsx
-                        // download deliver the canonical bundle.
-                        sheet.primary_date &&
-                        router.push(`/projects/${projectId}/sheet/${sheet.primary_date}`)
+                        // Open the in-app PR detail table inside the project
+                        // (keeps the project sidebar/context). The PR-numbered
+                        // xlsx download still delivers the canonical bundle.
+                        sheet.pr_id &&
+                        router.push(`/${roleSeg}/projects/${projectId}/pr/${sheet.pr_id}`)
                       }
-                      disabled={!sheet.primary_date}>
+                      disabled={!sheet.pr_id}>
                       <Eye size={11} /> View
                     </Button>
                     <Button size="sm" className="h-7 bg-primary hover:bg-primary-hover text-xs gap-1.5"

@@ -3,6 +3,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Header, UploadFile
 from fastapi.responses import Response
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func
+from sqlalchemy.orm import selectinload
 from sqlalchemy.exc import IntegrityError
 from datetime import datetime
 
@@ -143,6 +144,11 @@ async def _count_map(db: AsyncSession, project_id: str) -> dict[str, int]:
 
 
 def _to_out(line: BudgetLine, paid: Decimal, count: int, float_spend: Decimal = _Z) -> BudgetLineOut:
+    # `documents` is only eager-loaded by list_budget_lines (selectinload). On
+    # the create/update paths the relationship is unloaded — default it to []
+    # in the instance dict so model_validate doesn't trigger an async lazy-load.
+    if "documents" not in line.__dict__:
+        line.__dict__["documents"] = []
     o = BudgetLineOut.model_validate(line)
     o.paid_amount = paid
     o.float_spend_amount = float_spend
@@ -163,6 +169,7 @@ async def list_budget_lines(
     await assert_project_access(db, current_user, project_id)
     q = (
         select(BudgetLine)
+        .options(selectinload(BudgetLine.documents))
         .where(BudgetLine.project_id == project_id)
         .where(BudgetLine.deleted_at.is_(None))
     )

@@ -5,36 +5,46 @@ import { useParams } from "next/navigation";
 import { api } from "@/app/lib/api";
 import { useAuth } from "@/app/context/AuthContext";
 import { ProjectWorkspaceHeader } from "@/app/components/shared/ProjectWorkspaceHeader";
-import { Button } from "@/app/components/ui/button";
-import { Hourglass, Download } from "lucide-react";
+import { Hourglass } from "lucide-react";
 import { toast } from "sonner";
-import {
-  PendingPRTable,
-  type PendingPRAggregateRow,
-} from "@/app/components/shared/PendingPRTable";
+import { formatINR, formatPrNumber } from "@/app/lib/formatters";
 import { useProjectStream } from "@/app/hooks/useProjectStream";
 
-/** Pending PR — one row per budget-line particular that has at least
- * one stamped-but-unreleased entry. Replaces per-entry duplication
- * with a Budgeted / Paid / Pending / Remaining summary.
+/** Pending PR — flat list of every stamped PR entry that still has a non-zero
+ * Pending Amount (Balance − Amount to be paid). One row per party/entry, so the
+ * accountant sees exactly which parties still have something pending to pay.
  *
- * Live-refreshes whenever any entry on this project changes — when
- * the accountant releases a payment, that line's Paid goes up and
- * Pending goes down on the next tick. If it was the last pending
- * entry for the line, the whole row disappears. */
+ * Live-refreshes whenever any entry on this project changes — when a payment is
+ * released or its pending amount reaches 0, that row drops off on the next tick. */
+interface PendingEntryRow {
+  entry_id: string;
+  payment_req_no: number | null;
+  entry_date: string | null;
+  party: string;
+  vendor_name: string | null;
+  head_of_expense: string | null;
+  sub_head_of_expense: string | null;
+  total_bill_amount: string;
+  advance_paid: string;
+  balance_amt_payable: string;
+  amount_to_be_paid: string;
+  pending_amount: string;
+  status: string;
+}
+
 export function PendingPRPage() {
   const { user } = useAuth();
   const { projectId } = useParams() as { projectId: string };
   const backHref = user?.role === "accounts_team" ? "/accounts-team" : "/accountant";
-  const [rows, setRows] = useState<PendingPRAggregateRow[]>([]);
+  const [rows, setRows] = useState<PendingEntryRow[]>([]);
   const [loading, setLoading] = useState(false);
 
   const load = useCallback(async () => {
     if (!projectId) return;
     setLoading(true);
     try {
-      const r = await api.get<{ rows: PendingPRAggregateRow[] }>(
-        `/projects/${projectId}/payment-requisitions/pending`, { fresh: true },
+      const r = await api.get<{ rows: PendingEntryRow[] }>(
+        `/projects/${projectId}/payment-requisitions/pending-entries`, { fresh: true },
       );
       setRows(r.rows || []);
     } catch (err) {
@@ -62,24 +72,11 @@ export function PendingPRPage() {
           Pending Payment Requisitions
         </span>
         <span className="text-[11px] text-muted-foreground font-mono tabular-nums">
-          {rows.length} {rows.length === 1 ? "particular" : "particulars"}
+          {rows.length} {rows.length === 1 ? "entry" : "entries"}
         </span>
-        <Button
-          size="sm"
-          className="ml-auto h-8 gap-1.5 text-xs"
-          disabled={rows.length === 0}
-          onClick={() =>
-            api.download(
-              `/projects/${projectId}/payment-requisitions/pending.xlsx`,
-              "pending-pr.xlsx",
-            ).catch((e) => toast.error(e instanceof Error ? e.message : "Download failed"))
-          }
-        >
-          <Download size={12} /> Download Excel
-        </Button>
       </div>
 
-      <div className="flex-1 min-h-0 overflow-y-auto bg-gray-50">
+      <div className="flex-1 min-h-0 overflow-auto bg-gray-50">
         {loading && rows.length === 0 ? (
           <div className="flex items-center justify-center h-32 text-gray-400 text-sm">
             Loading…
@@ -87,16 +84,46 @@ export function PendingPRPage() {
         ) : rows.length === 0 ? (
           <div className="flex flex-col items-center justify-center h-48 gap-2 text-center">
             <Hourglass size={28} className="text-gray-300" />
-            <p className="text-sm text-gray-500">No pending payment requisitions</p>
+            <p className="text-sm text-gray-500">No pending payments</p>
             <p className="text-xs text-gray-400 max-w-md">
-              Every stamped PR in this project has been released. New
-              particulars will land here automatically when the cashier
-              stamps entries via <strong>Save All</strong> and the
-              payment is still pending release.
+              Parties with a non-zero Pending Amount on a raised PR appear here.
             </p>
           </div>
         ) : (
-          <PendingPRTable rows={rows} />
+          <table className="w-full text-sm border-collapse bg-white">
+            <thead className="sticky top-0 bg-gray-100 text-[11px] uppercase tracking-wide text-gray-600">
+              <tr>
+                <th className="px-3 py-2 text-left font-medium">PR</th>
+                <th className="px-3 py-2 text-left font-medium">Party</th>
+                <th className="px-3 py-2 text-left font-medium">Head / Sub</th>
+                <th className="px-3 py-2 text-right font-medium">Total Bill</th>
+                <th className="px-3 py-2 text-right font-medium">Advance</th>
+                <th className="px-3 py-2 text-right font-medium">Balance</th>
+                <th className="px-3 py-2 text-right font-medium">To be paid now</th>
+                <th className="px-3 py-2 text-right font-medium">Pending</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.entry_id} className="border-t hover:bg-amber-50/40">
+                  <td className="px-3 py-2 font-mono tabular-nums text-gray-600">
+                    {r.payment_req_no != null ? formatPrNumber(r.payment_req_no) : "—"}
+                  </td>
+                  <td className="px-3 py-2 font-medium text-foreground">{r.party}</td>
+                  <td className="px-3 py-2 text-[12px] text-gray-500">
+                    {[r.head_of_expense, r.sub_head_of_expense].filter(Boolean).join(" › ") || "—"}
+                  </td>
+                  <td className="px-3 py-2 text-right tabular-nums">{formatINR(Number(r.total_bill_amount))}</td>
+                  <td className="px-3 py-2 text-right tabular-nums">{formatINR(Number(r.advance_paid))}</td>
+                  <td className="px-3 py-2 text-right tabular-nums">{formatINR(Number(r.balance_amt_payable))}</td>
+                  <td className="px-3 py-2 text-right tabular-nums">{formatINR(Number(r.amount_to_be_paid))}</td>
+                  <td className="px-3 py-2 text-right tabular-nums font-semibold text-amber-700">
+                    {formatINR(Number(r.pending_amount))}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         )}
       </div>
     </div>

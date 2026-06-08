@@ -14,6 +14,7 @@ import { Badge } from "@/app/components/ui/badge";
 import { Button } from "@/app/components/ui/button";
 import { cn } from "@/app/components/ui/utils";
 import { AdvancePRDialog } from "@/app/pages/shared/AdvancePRDialog";
+import { ProjectWorkspaceHeader } from "@/app/components/shared/ProjectWorkspaceHeader";
 
 // Lowercase enum values match the backend Pydantic wire format (PRStatus.value).
 type PRStatus = "draft" | "in_approval" | "approved" | "paid" | "returned";
@@ -104,8 +105,13 @@ export function PRInbox({ projectId, title, description }: Props) {
   const [raiseOpen, setRaiseOpen] = useState(false);
 
   return (
-    <div className="flex flex-col h-full overflow-y-auto">
-      <div className="p-6 space-y-5">
+    <div className="flex flex-col h-full">
+      {/* Project context header when the inbox is scoped to one project — gives
+          the project breadcrumb/back-link and keeps the project sidebar. */}
+      {projectId && (
+        <ProjectWorkspaceHeader projectId={projectId} backHref={`/${roleSeg}`} />
+      )}
+      <div className="flex-1 overflow-y-auto p-6 space-y-5">
         {/* Title row */}
         <div className="flex items-start justify-between gap-4 flex-wrap">
           <div className="min-w-0 flex-1">

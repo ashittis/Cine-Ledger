@@ -1,17 +1,16 @@
 "use client";
 
-import { useEffect, useMemo, useState, useCallback } from "react";
-import { useParams } from "next/navigation";
+import { Fragment, useEffect, useMemo, useState } from "react";
+import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { api } from "@/app/lib/api";
 import { useAuth } from "@/app/context/AuthContext";
 import { ProjectWorkspaceHeader } from "@/app/components/shared/ProjectWorkspaceHeader";
-import { EditableSheet, type SheetColumn } from "@/app/components/shared/EditableSheet";
-import { type BudgetLine, PHASES, type Phase } from "@/app/lib/expenseTaxonomy";
+import { PHASES, type Phase } from "@/app/lib/expenseTaxonomy";
 import { useProjectTaxonomy } from "@/app/hooks/useProjectTaxonomy";
 import { ChevronRight, ChevronLeft, Layers, FolderOpen } from "lucide-react";
-import { budgetTone, budgetTonePct, TONE_BG, TONE_TEXT } from "@/app/lib/formatters";
-import { extraColumnsToSheetCols, type ExtraColumnDef } from "@/app/components/shared/AddColumnDialog";
+import { budgetTone, budgetTonePct, TONE_BG, TONE_TEXT, formatDate, formatEntryNumber, formatPrNumber } from "@/app/lib/formatters";
+import { type ExtraColumnDef } from "@/app/components/shared/AddColumnDialog";
 
 const fmt = (n: number | null) =>
   n === null || n === undefined ? "—" : new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" }).format(Number(n) || 0);
@@ -21,8 +20,26 @@ interface HeadRollup { head_of_expense: string; budgeted: number; paid: number; 
 interface Summary { heads: HeadRollup[]; total_budgeted: number; total_paid: number; total_balance: number; }
 interface Project { id: string; name: string; code: string; budget_total?: number; total_spent?: number; extra_columns?: ExtraColumnDef[]; }
 
+interface BreakdownEntry {
+  id: string;
+  entry_number: number;
+  entry_date: string;
+  vendor_name: string;
+  particular_name?: string;
+  description: string;
+  head_of_expense: string;
+  sub_head_of_expense: string;
+  total_bill_amount: number | string;
+  amount_to_be_paid: number | string;
+  pending_amount?: number | string;
+  net_payable: number | string;
+  status: string;
+  payment_req_no?: number | null;
+}
+
 export function BudgetBreakdown() {
   const { user } = useAuth();
+  const router = useRouter();
   const { projectId } = useParams() as { projectId: string };
   const roleBase = user?.role === "accounts_team" ? "/accounts-team" : "/accountant";
   const backHref = roleBase;
@@ -32,10 +49,10 @@ export function BudgetBreakdown() {
   const [project, setProject] = useState<Project | null>(null);
   const [loading, setLoading] = useState(true);
   const [phase, setPhase] = useState<Phase | null>(null);
-  const [head, setHead] = useState<string | null>(null);
 
-  const [lines, setLines] = useState<BudgetLine[]>([]);
-  const [leafLoading, setLeafLoading] = useState(false);
+  // All entries on the project — grouped by Head → Sub-Head for the phase view.
+  const [entries, setEntries] = useState<BreakdownEntry[]>([]);
+  const [entriesLoading, setEntriesLoading] = useState(false);
 
   useEffect(() => {
     if (!projectId) return;
@@ -47,59 +64,46 @@ export function BudgetBreakdown() {
     api.get<Project>(`/projects/${projectId}`).then(setProject).catch(() => setProject(null));
   }, [projectId]);
 
-  const loadLeaf = useCallback(() => {
-    if (!projectId || !head) return;
-    setLeafLoading(true);
-    api.get<BudgetLine[]>(`/projects/${projectId}/budget-lines?head=${encodeURIComponent(head)}`)
-      .then((bl) => {
-        bl.sort((a, b) =>
-          a.sub_head_of_expense.localeCompare(b.sub_head_of_expense) ||
-          a.particular_name.localeCompare(b.particular_name),
-        );
-        setLines(bl);
-      })
-      .catch(() => setLines([]))
-      .finally(() => setLeafLoading(false));
-  }, [projectId, head]);
+  // Load every entry once (so each phase view can group them by Head/Sub-Head).
+  useEffect(() => {
+    if (!projectId) return;
+    setEntriesLoading(true);
+    api.get<{ entries: BreakdownEntry[] }>(`/projects/${projectId}/entries?limit=500`)
+      .then((r) => setEntries(r.entries || []))
+      .catch(() => setEntries([]))
+      .finally(() => setEntriesLoading(false));
+  }, [projectId]);
 
-  useEffect(() => { if (head) loadLeaf(); }, [head, loadLeaf]);
-
-  const extraCols = useMemo(
-    () => (project?.extra_columns ?? []).filter((c) => c.target === "budget_lines"),
-    [project],
-  );
-  const extraSheetCols = useMemo(
-    () => extraColumnsToSheetCols<BudgetLine & { extra?: Record<string, unknown> }>(extraCols)
-      .map((c) => ({ ...c, locked: () => true })),
-    [extraCols],
-  );
-
-  const leafColumns = useMemo<SheetColumn<BudgetLine>[]>(() => [
-    { key: "particular_name", header: "Particular", type: "text", width: 220,
-      locked: () => true, cellClass: "font-semibold" },
-    { key: "vendor_name", header: "Vendor / Party", type: "text", width: 200, locked: () => true },
-    { key: "budgeted", header: "Budgeted", type: "computed", width: 150, format: fmt,
-      compute: (r) => Number(r.budgeted_amount) },
-    { key: "paid", header: "Paid", type: "computed", width: 140, format: fmt,
-      compute: (r) => Number(r.paid_amount) },
-    // Cash Ledger spends — non-PR CASH-mode entries the Accountant typed
-    // against this line. Informational only (doesn't reduce budget).
-    { key: "float_spends", header: "Float spends (info)", type: "computed", width: 160, format: fmt,
-      cellClass: "text-muted-foreground italic",
-      compute: (r) => Number((r as BudgetLine & { float_spend_amount?: number }).float_spend_amount ?? 0) },
-    { key: "balance", header: "Balance", type: "computed", width: 150, format: fmt,
-      cellClass: "bg-[#eef2ff] font-semibold",
-      compute: (r) => Number(r.balance) },
-    { key: "entry_count", header: "Entries", type: "computed", width: 90,
-      format: (v) => (v === null ? "—" : String(v)), compute: (r) => Number(r.entry_count) },
-    { key: "pan_number", header: "PAN", type: "text", width: 130, locked: () => true },
-    { key: "gst_number", header: "GST No.", type: "text", width: 170, locked: () => true },
-    { key: "bank_account_name", header: "Beneficiary", type: "text", width: 170, locked: () => true },
-    { key: "bank_account_number", header: "Account No.", type: "text", width: 160, locked: () => true },
-    { key: "ifsc_code", header: "IFSC", type: "text", width: 140, locked: () => true },
-    { key: "description", header: "Description / Notes", type: "text", width: 260, locked: () => true },
-    ...(extraSheetCols as SheetColumn<BudgetLine>[]),
-  ], [extraSheetCols]);
+  // Build the grouped Head → Sub-Head → entries structure for the open phase.
+  const phaseGroups = useMemo(() => {
+    if (!phase || !summary) return [] as {
+      head: HeadRollup;
+      subs: { sub: SubHeadRollup | null; name: string; entries: BreakdownEntry[] }[];
+    }[];
+    const heads = summary.heads
+      .filter((h) => taxonomy.phaseOf(h.head_of_expense) === phase)
+      .sort((a, b) => a.head_of_expense.localeCompare(b.head_of_expense));
+    return heads.map((h) => {
+      // Union of budget sub-heads (from summary) + any sub-head that has entries.
+      const entrySubs = entries
+        .filter((e) => e.head_of_expense === h.head_of_expense)
+        .map((e) => e.sub_head_of_expense || "—");
+      const names = Array.from(new Set([
+        ...h.sub_heads.map((s) => s.sub_head_of_expense),
+        ...entrySubs,
+      ])).sort((a, b) => a.localeCompare(b));
+      const subs = names.map((name) => ({
+        name,
+        sub: h.sub_heads.find((s) => s.sub_head_of_expense === name) ?? null,
+        entries: entries
+          .filter((e) => e.head_of_expense === h.head_of_expense && (e.sub_head_of_expense || "—") === name)
+          .sort((a, b) =>
+            (b.entry_date || "").localeCompare(a.entry_date || "") ||
+            (b.entry_number ?? 0) - (a.entry_number ?? 0)),
+      }));
+      return { head: h, subs };
+    });
+  }, [phase, summary, entries, taxonomy]);
 
   return (
     <div className="flex flex-col h-full">
@@ -107,23 +111,14 @@ export function BudgetBreakdown() {
 
       {/* Breadcrumb */}
       <div className="px-6 py-3 border-b bg-white flex items-center gap-2 text-sm flex-shrink-0">
-        <button onClick={() => { setHead(null); setPhase(null); }}
-          className={`flex items-center gap-1.5 ${phase || head ? "text-gray-400 hover:text-foreground" : "font-semibold text-foreground"}`}>
+        <button onClick={() => setPhase(null)}
+          className={`flex items-center gap-1.5 ${phase ? "text-gray-400 hover:text-foreground" : "font-semibold text-foreground"}`}>
           <Layers size={15} /> Budget Breakdown
         </button>
         {phase && (
           <>
             <ChevronRight size={14} className="text-gray-300" />
-            <button onClick={() => setHead(null)}
-              className={`${head ? "text-gray-400 hover:text-foreground" : "font-semibold text-foreground"}`}>
-              {phase}
-            </button>
-          </>
-        )}
-        {head && (
-          <>
-            <ChevronRight size={14} className="text-gray-300" />
-            <span className="font-semibold text-foreground">{head}</span>
+            <span className="font-semibold text-foreground">{phase}</span>
           </>
         )}
       </div>
@@ -254,125 +249,96 @@ export function BudgetBreakdown() {
             })()}
           </div>
         </div>
-      ) : !head ? (
-        /* Level 2 — heads inside the selected phase */
-        <div className="flex-1 overflow-y-auto p-5 bg-gray-50">
-          <div className="max-w-5xl mx-auto space-y-4">
-            {(() => {
-              const heads = summary.heads
-                .filter((h) => taxonomy.phaseOf(h.head_of_expense) === phase)
-                .sort((a, b) => a.head_of_expense.localeCompare(b.head_of_expense));
-              const phaseBudget = heads.reduce((s, h) => s + Number(h.budgeted), 0);
-              const phasePaid = heads.reduce((s, h) => s + Number(h.paid), 0);
-              const phaseBalance = heads.reduce((s, h) => s + Number(h.balance), 0);
-              const phaseTone = budgetTone(phasePaid, phaseBudget);
-              const phasePct = budgetTonePct(phasePaid, phaseBudget);
-              return (
-                <section className="bg-white rounded-2xl shadow-sm overflow-hidden">
-                  <header className="px-5 py-3 border-b border-border bg-secondary/40 flex flex-wrap items-center gap-3">
-                    <button onClick={() => { setHead(null); setPhase(null); }} className="flex items-center gap-1 text-[11px] text-gray-400 hover:text-foreground">
-                      <ChevronLeft size={14} /> All phases
-                    </button>
-                    <h3 className="text-[11px] uppercase tracking-[0.06em] font-semibold text-foreground">{phase}</h3>
-                    <span className="text-[11px] text-muted-foreground">
-                      {heads.length} head{heads.length !== 1 ? "s" : ""}
-                    </span>
-                    <div className="ml-auto flex items-center gap-4 text-[11px]">
-                      <span className="text-muted-foreground">
-                        Budgeted <span className="font-mono tabular-nums text-foreground">{fmt(phaseBudget)}</span>
-                      </span>
-                      <span className="text-muted-foreground">
-                        Paid <span className={`font-mono tabular-nums ${TONE_TEXT[phaseTone]}`}>{fmt(phasePaid)}</span>
-                      </span>
-                      <span className="text-muted-foreground">
-                        Balance <span className={`font-mono tabular-nums font-semibold ${phaseBalance < 0 ? "text-red-600" : "text-foreground"}`}>{fmt(phaseBalance)}</span>
-                      </span>
-                      {phaseTone !== "ok" && heads.length > 0 && (
-                        <span className={`text-[10px] font-semibold uppercase tracking-wide px-1.5 py-0.5 rounded ${TONE_BG[phaseTone]}`}>
-                          {phasePct}% used
-                        </span>
-                      )}
-                    </div>
-                  </header>
-
-                  {heads.length === 0 ? (
-                    <div className="px-5 py-10 text-center text-[12px] text-muted-foreground">
-                      No heads added for this phase yet.
-                    </div>
-                  ) : (
-                    <div className="divide-y divide-border">
-                      {heads.map((h) => {
-                        const particulars = h.sub_heads.reduce((s, x) => s + x.line_count, 0);
-                        const tone = budgetTone(h.paid, h.budgeted);
-                        const pct = budgetTonePct(h.paid, h.budgeted);
-                        return (
-                          <button
-                            key={h.head_of_expense}
-                            onClick={() => setHead(h.head_of_expense)}
-                            className="w-full text-left p-4 cursor-pointer group flex items-center justify-between gap-4 hover:bg-secondary/30 transition-colors"
-                          >
-                            <div className="min-w-0">
-                              <p className="font-semibold text-foreground text-sm truncate">{h.head_of_expense}</p>
-                              <p className="text-xs text-muted-foreground mt-0.5">
-                                {h.sub_heads.length} sub-head{h.sub_heads.length !== 1 ? "s" : ""} · {particulars} particular{particulars !== 1 ? "s" : ""}
-                              </p>
-                            </div>
-                            <div className="flex items-center gap-5 text-xs">
-                              <span className="text-muted-foreground">
-                                Budgeted <span className="font-mono tabular-nums text-foreground">{fmt(h.budgeted)}</span>
-                              </span>
-                              <span className="text-muted-foreground">
-                                Paid <span className={`font-mono tabular-nums ${TONE_TEXT[tone]}`}>{fmt(h.paid)}</span>
-                              </span>
-                              <span className="text-muted-foreground">
-                                Balance <span className={`font-mono tabular-nums font-semibold ${h.balance < 0 ? "text-red-600" : "text-foreground"}`}>{fmt(h.balance)}</span>
-                              </span>
-                              {tone !== "ok" && (
-                                <span className={`text-[10px] font-semibold uppercase tracking-wide px-1.5 py-0.5 rounded ${TONE_BG[tone]}`}>
-                                  {pct}% used
-                                </span>
-                              )}
-                              <ChevronRight size={16} className="text-muted-foreground/50 group-hover:text-primary" />
-                            </div>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-                </section>
-              );
-            })()}
-          </div>
-        </div>
       ) : (
-        /* Level 3 (leaf) — particulars Excel for the selected Head, grouped by Sub-Head section headers */
+        /* Level 2 — grouped Excel: Head heading -> Sub-Head sub-heading -> entries */
         <div className="flex flex-col flex-1 min-h-0">
           <div className="px-6 py-3 border-b bg-white flex items-center gap-2 flex-shrink-0">
-            <button onClick={() => setHead(null)} className="flex items-center gap-1.5 text-sm text-gray-400 hover:text-foreground">
-              <ChevronLeft size={16} /> {phase ?? "All heads"}
+            <button onClick={() => setPhase(null)} className="flex items-center gap-1.5 text-sm text-gray-400 hover:text-foreground">
+              <ChevronLeft size={16} /> All phases
             </button>
-            <span className="text-xs text-gray-400 ml-3">
-              {lines.length} particular{lines.length !== 1 ? "s" : ""} across {new Set(lines.map((l) => l.sub_head_of_expense)).size} sub-head(s)
-            </span>
-            <span className="ml-auto text-xs text-gray-500">
-              Drag column borders to resize · drag row bottoms to resize height · Ctrl + ± to zoom
-            </span>
+            <span className="text-xs text-gray-400 ml-3">{phase}</span>
           </div>
-          {leafLoading ? (
+          {entriesLoading ? (
             <div className="flex items-center justify-center flex-1 text-gray-400 text-sm">Loading…</div>
-          ) : lines.length === 0 ? (
+          ) : phaseGroups.length === 0 ? (
             <div className="flex flex-col items-center justify-center flex-1 gap-2 text-gray-400">
-              <p className="text-sm">No budget lines under this head yet.</p>
+              <p className="text-sm">No heads in this phase yet.</p>
             </div>
           ) : (
-            <EditableSheet<BudgetLine>
-              columns={leafColumns}
-              rows={lines}
-              rowKey={(r) => r.id}
-              onCellChange={() => { /* read-only view */ }}
-              sectionOf={(r) => r.sub_head_of_expense}
-              storageKey="budget-breakdown-head"
-            />
+            <div className="flex-1 min-h-0 overflow-auto">
+              <table className="w-full text-sm border-collapse">
+                <thead className="sticky top-0 z-10 bg-card">
+                  <tr className="border-b border-border text-[10px] uppercase tracking-[0.04em] text-muted-foreground">
+                    <th className="px-3 py-2 text-left w-16">#</th>
+                    <th className="px-3 py-2 text-left w-24">Date</th>
+                    <th className="px-3 py-2 text-left">Vendor Name</th>
+                    <th className="px-3 py-2 text-left">Description</th>
+                    <th className="px-3 py-2 text-right">Total Bill</th>
+                    <th className="px-3 py-2 text-right">To be paid</th>
+                    <th className="px-3 py-2 text-right">Pending</th>
+                    <th className="px-3 py-2 text-right">Net Payable</th>
+                    <th className="px-3 py-2 text-left">Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {phaseGroups.map((g) => (
+                    <Fragment key={g.head.head_of_expense}>
+                      {/* Head heading */}
+                      <tr className="bg-secondary/60 border-y border-border">
+                        <td colSpan={9} className="px-3 py-2">
+                          <div className="flex items-center gap-3">
+                            <span className="font-semibold text-foreground text-[13px] uppercase tracking-wide">{g.head.head_of_expense}</span>
+                            <span className="ml-auto text-[11px] text-muted-foreground">
+                              Budgeted <span className="font-mono tabular-nums text-foreground">{fmt(g.head.budgeted)}</span>
+                              {"  ·  "}Paid <span className="font-mono tabular-nums">{fmt(g.head.paid)}</span>
+                              {"  ·  "}Balance <span className={`font-mono tabular-nums font-semibold ${g.head.balance < 0 ? "text-red-600" : "text-foreground"}`}>{fmt(g.head.balance)}</span>
+                            </span>
+                          </div>
+                        </td>
+                      </tr>
+                      {g.subs.map((s) => (
+                        <Fragment key={s.name}>
+                          {/* Sub-Head sub-heading */}
+                          <tr className="bg-secondary/25">
+                            <td colSpan={9} className="px-3 py-1.5 pl-6">
+                              <span className="text-[12px] font-medium text-foreground/80">{s.name}</span>
+                              <span className="ml-2 text-[11px] text-muted-foreground">
+                                Budgeted <span className="font-mono tabular-nums">{fmt(s.sub?.budgeted ?? 0)}</span>
+                                {"  ·  "}Paid <span className="font-mono tabular-nums">{fmt(s.sub?.paid ?? 0)}</span>
+                                {"  ·  "}Balance <span className="font-mono tabular-nums">{fmt(s.sub?.balance ?? 0)}</span>
+                              </span>
+                            </td>
+                          </tr>
+                          {s.entries.length === 0 ? (
+                            <tr>
+                              <td colSpan={9} className="px-3 py-2 pl-10 text-[11px] italic text-muted-foreground/60">No entries</td>
+                            </tr>
+                          ) : s.entries.map((e) => (
+                            <tr
+                              key={e.id}
+                              onClick={() => router.push(`/entries/${e.id}`)}
+                              className="border-b border-border/60 hover:bg-secondary/20 cursor-pointer"
+                            >
+                              <td className="px-3 py-2 pl-10 font-mono tabular-nums text-[12px] text-muted-foreground whitespace-nowrap">
+                                {e.payment_req_no ? formatPrNumber(e.payment_req_no) : formatEntryNumber(e.entry_number)}
+                              </td>
+                              <td className="px-3 py-2 text-[12px] text-muted-foreground whitespace-nowrap">{formatDate(e.entry_date)}</td>
+                              <td className="px-3 py-2 text-foreground">{e.vendor_name || e.particular_name || "—"}</td>
+                              <td className="px-3 py-2 max-w-[280px] truncate" title={e.description}>{e.description}</td>
+                              <td className="px-3 py-2 text-right tabular-nums">{fmt(Number(e.total_bill_amount))}</td>
+                              <td className="px-3 py-2 text-right tabular-nums">{fmt(Number(e.amount_to_be_paid))}</td>
+                              <td className="px-3 py-2 text-right tabular-nums">{fmt(Number(e.pending_amount ?? 0))}</td>
+                              <td className="px-3 py-2 text-right tabular-nums font-semibold">{fmt(Number(e.net_payable))}</td>
+                              <td className="px-3 py-2 text-[11px] text-muted-foreground capitalize">{(e.status || "").replace(/_/g, " ")}</td>
+                            </tr>
+                          ))}
+                        </Fragment>
+                      ))}
+                    </Fragment>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           )}
         </div>
       )}

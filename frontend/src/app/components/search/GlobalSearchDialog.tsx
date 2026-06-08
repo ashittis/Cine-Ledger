@@ -73,7 +73,8 @@ export function GlobalSearchDialog({ open, onClose }: Props) {
   return (
     <Dialog open={open} onOpenChange={(v) => !v && onClose()}>
       <DialogContent
-        className="sm:max-w-[1100px] max-h-[80vh] p-0 gap-0 flex flex-col overflow-hidden"
+        aria-describedby={undefined}
+        className="sm:max-w-[1400px] max-h-[80vh] p-0 gap-0 flex flex-col overflow-hidden"
         showCloseButton={false}
       >
         <DialogTitle className="sr-only">Search</DialogTitle>
@@ -140,6 +141,7 @@ export function GlobalSearchDialog({ open, onClose }: Props) {
                   entries={data.entries.map((r) => r.entry)}
                   groupByDate={false}
                   onRowClick={handleEntryClick}
+                  showDocColumns
                 />
               </div>
             </div>

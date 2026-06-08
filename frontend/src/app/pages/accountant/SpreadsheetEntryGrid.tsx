@@ -8,7 +8,7 @@ import { PartyNameCombobox } from "@/app/components/shared/PartyNameCombobox";
 import { useProjectTaxonomy } from "@/app/hooks/useProjectTaxonomy";
 import { EditableSheet, type SheetColumn, type SheetHandle } from "@/app/components/shared/EditableSheet";
 import { Button } from "@/app/components/ui/button";
-import { Plus, Save, FileWarning, Paperclip, X, Columns3, Upload, FileText, Loader2 } from "lucide-react";
+import { Plus, Save, FileWarning, Paperclip, X, Columns3, Upload, FileText, Loader2, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { AddEntryDrawer } from "@/app/pages/accountant/AddEntryDrawer";
 import type { EntryRow } from "@/app/components/shared/ExpenseSheetTable";
@@ -19,7 +19,10 @@ import { useProjectStream, type StreamEvent } from "@/app/hooks/useProjectStream
 import { PRChainPickerDialog } from "@/app/pages/shared/PRChainPickerDialog";
 import type { Role } from "@/app/lib/constants";
 
-interface RowDoc { id: string; file_name: string; doc_type: string; }
+// `inherited` marks a document that belongs to the linked VENDOR (budget line),
+// shown read-only on the row before save. On save the backend copies it onto the
+// entry, and a reload replaces it with the entry's own (deletable) copy.
+interface RowDoc { id: string; file_name: string; doc_type: string; inherited?: boolean; }
 interface Row {
   _key: number;
   // Local-only: set when a cell is edited, cleared after Save all persists it.
@@ -34,10 +37,13 @@ interface Row {
   budget_line_id: string;
   vendor_name: string;
   description: string;
-  // Read-only display, sourced from the linked budget line's budgeted_amount.
+  // Seeded from the linked budget line's budgeted_amount, but editable —
+  // edits are pushed back to the budget line on Save.
   budget_allocated: number | null;
   total_bill_amount: number | null;
   advance_paid: number | null;
+  // Freely typable manual "Balance Amt Payable" (no longer auto Bill − Advance).
+  balance_amt_payable: number | null;
   amount_to_be_paid: number | null;
   // Manual "Pending" amount the accountant fills in (PR template column).
   pending_amount: number | null;
@@ -66,12 +72,54 @@ const blankRow = (defaultDate: string = ""): Row => ({
   entry_date: defaultDate,
   head_of_expense: "", sub_head_of_expense: "", particular_name: "", budget_line_id: "",
   vendor_name: "", description: "", budget_allocated: null, total_bill_amount: null, advance_paid: null,
+  balance_amt_payable: null,
   amount_to_be_paid: null, pending_amount: null, cgst_rate: 0, sgst_rate: 0, igst_rate: 0, tds_rate: 0, bank_account_name: "",
   bank_account_number: "", ifsc_code: "", pan_number: "", gst_number: "", remarks: "",
   payment_mode: "cash",
   has_bill_copy: false, has_aadhar_gst_copy: false, has_agreement_copy: false, documents: [],
   extra: {},
 });
+
+// A row is "blank" when none of the user-editable spreadsheet fields are set.
+// Used both to skip empty rows on save and to decide which unsaved drafts to
+// persist across navigation.
+const isBlankRow = (r: Row) =>
+  !r.head_of_expense && !r.sub_head_of_expense && !r.particular_name &&
+  !r.description && !r.total_bill_amount && !r.amount_to_be_paid;
+
+// ── Unsaved-draft persistence ────────────────────────────────────────────
+// Typed-but-unsaved rows live only in component state, so navigating away
+// loses them. We mirror non-blank, id-less rows to localStorage (keyed by
+// project + date) and restore them on mount; they are cleared once raised via
+// Save all. NOTE: file selections queued on a draft row are in-memory only and
+// are NOT restored — just the typed field data.
+const draftKey = (projectId: string, date: string) => `expense-drafts:${projectId}:${date}`;
+
+function saveDrafts(projectId: string, date: string, rows: Row[]) {
+  if (typeof window === "undefined") return;
+  const drafts = rows
+    .filter((r) => !r.id && !isBlankRow(r))
+    .map(({ _key, _dirty, id, documents, has_bill_copy, has_aadhar_gst_copy, has_agreement_copy, ...rest }) => rest);
+  try {
+    if (drafts.length === 0) window.localStorage.removeItem(draftKey(projectId, date));
+    else window.localStorage.setItem(draftKey(projectId, date), JSON.stringify(drafts));
+  } catch { /* quota / serialization — ignore */ }
+}
+
+function loadDrafts(projectId: string, date: string): Row[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = window.localStorage.getItem(draftKey(projectId, date));
+    if (!raw) return [];
+    const arr = JSON.parse(raw) as Partial<Row>[];
+    return arr.map((d) => ({ ...blankRow(date), ...d, _key: _seq++, _dirty: true } as Row));
+  } catch { return []; }
+}
+
+function clearDrafts(projectId: string, date: string) {
+  if (typeof window === "undefined") return;
+  try { window.localStorage.removeItem(draftKey(projectId, date)); } catch { /* ignore */ }
+}
 
 // Resolve a presigned URL, then hand it to a tab opened synchronously in the
 // click so the popup blocker doesn't eat the async navigation.
@@ -89,6 +137,10 @@ const num = (v: unknown) => (v === null || v === undefined || v === "" ? 0 : Num
 const round2 = (n: number) => Math.round(n * 100) / 100;
 const inr = (v: number | null) =>
   v === null || v === undefined ? "—" : new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" }).format(v);
+// Plain number display (no ₹/commas) for auto-computed cells that should read
+// like the other typable number columns.
+const fmtPlain = (v: number | null) =>
+  v === null || v === undefined ? "" : String(round2(Number(v)));
 
 interface Props {
   projectId: string;
@@ -117,6 +169,11 @@ export function SpreadsheetEntryGrid({
   const taxonomy = useProjectTaxonomy(projectId);
   const canEditCols = user?.role === "accountant" || user?.role === "accounts_team" || user?.role === "admin";
   const [rows, setRows] = useState<Row[]>(() => Array.from({ length: 8 }, () => blankRow(selectedDate)));
+  // Bumped after a PR is raised to force the load effect to re-fetch (so the
+  // just-stamped entries drop out and the next PR starts empty).
+  const [reloadTick, setReloadTick] = useState(0);
+  // Rows ticked via the row-select checkbox column, keyed by stable _key.
+  const [selectedRowKeys, setSelectedRowKeys] = useState<Set<number>>(new Set());
   const [lines, setLines] = useState<BudgetLine[]>([]);
   const [extraCols, setExtraCols] = useState<ExtraColumnDef[]>([]);
   const [colDialogOpen, setColDialogOpen] = useState(false);
@@ -162,7 +219,9 @@ export function SpreadsheetEntryGrid({
       qs.append("limit", "200");
       url = `/projects/${projectId}/entries?${qs.toString()}`;
     } else {
-      url = `/projects/${projectId}/entries?date_from=${selectedDate}&date_to=${selectedDate}&limit=200`;
+      // Date-range (New-PR) mode: only entries not yet bundled into a PR, so a
+      // freshly-raised PR's entries drop out and the next PR starts empty.
+      url = `/projects/${projectId}/entries?date_from=${selectedDate}&date_to=${selectedDate}&unstamped=true&limit=200`;
     }
 
     api
@@ -182,6 +241,7 @@ export function SpreadsheetEntryGrid({
           budget_allocated: Number(remote.budget_allocated ?? 0),
           total_bill_amount: Number(remote.total_bill_amount ?? 0),
           advance_paid: Number(remote.advance_paid ?? 0),
+          balance_amt_payable: Number(remote.balance_amt_payable ?? 0),
           amount_to_be_paid: Number(remote.amount_to_be_paid ?? 0),
           pending_amount: Number(remote.pending_amount ?? 0),
           cgst_rate: Number(remote.cgst_rate ?? 0),
@@ -201,21 +261,33 @@ export function SpreadsheetEntryGrid({
           documents: Array.isArray(remote.documents) ? remote.documents : [],
           extra: (remote.extra && typeof remote.extra === "object") ? remote.extra : {},
         }));
-        // Trailing blank rows: skipped in PR-edit mode (`hideAddRow`).
-        const drafts = hideAddRow
+        // Restore unsaved drafts (date-range mode only), then pad with blanks.
+        const restored = useIdsScope ? [] : loadDrafts(projectId, selectedDate);
+        const blanks = hideAddRow
           ? []
-          : Array.from({ length: 8 }, () => blankRow(selectedDate));
-        setRows([...existing, ...drafts]);
+          : Array.from({ length: Math.max(0, 8 - restored.length) }, () => blankRow(selectedDate));
+        setRows([...existing, ...restored, ...blanks]);
         dirtyFields.current.clear();
         queuedUploads.current.clear();
         setQueuedTick((t) => t + 1);
       })
       .catch(() => {
-        setRows(
-          hideAddRow ? [] : Array.from({ length: 8 }, () => blankRow(selectedDate)),
-        );
+        const restored = useIdsScope ? [] : loadDrafts(projectId, selectedDate);
+        const blanks = hideAddRow
+          ? []
+          : Array.from({ length: Math.max(0, 8 - restored.length) }, () => blankRow(selectedDate));
+        setRows(hideAddRow ? [] : [...restored, ...blanks]);
       });
-  }, [projectId, selectedDate, entryIdsKey, hideAddRow]);
+  }, [projectId, selectedDate, entryIdsKey, hideAddRow, reloadTick]);
+
+  // Mirror unsaved drafts to localStorage so they survive navigation. Skipped
+  // in PR-edit mode (entryIds scope / hideAddRow), which has no draft rows.
+  useEffect(() => {
+    if (!projectId || !selectedDate) return;
+    if (hideAddRow || (entryIds && entryIds.length > 0)) return;
+    const t = window.setTimeout(() => saveDrafts(projectId, selectedDate, rows), 400);
+    return () => window.clearTimeout(t);
+  }, [rows, projectId, selectedDate, hideAddRow, entryIdsKey]);
 
   const myExtras = useMemo(() => extraCols.filter((c) => c.target === "entries"), [extraCols]);
 
@@ -224,7 +296,7 @@ export function SpreadsheetEntryGrid({
   // 0-budgeted line is created so the entry can reference it. Returns whether a
   // new line was actually created (for the "Created N…" toast).
   const ensureBudgetLine = useCallback(
-    async (head: string, sub: string, name: string): Promise<{ line: BudgetLine; created: boolean }> => {
+    async (head: string, sub: string, name: string, budgetedAmount = 0): Promise<{ line: BudgetLine; created: boolean }> => {
       const trimmed = name.trim();
       const existing = lines.find(
         (l) =>
@@ -235,7 +307,7 @@ export function SpreadsheetEntryGrid({
       if (existing) return { line: existing, created: false };
       const created = await api.post<BudgetLine>(
         `/projects/${projectId}/budget-lines`,
-        { head_of_expense: head, sub_head_of_expense: sub, particular_name: trimmed, budgeted_amount: 0 },
+        { head_of_expense: head, sub_head_of_expense: sub, particular_name: trimmed, budgeted_amount: budgetedAmount },
       );
       setLines((prev) => [...prev, created]);
       return { line: created, created: true };
@@ -259,6 +331,18 @@ export function SpreadsheetEntryGrid({
           ["particular_name", "head_of_expense", "sub_head_of_expense", "budget_line_id"].forEach((f) => set.add(f));
           dirtyFields.current.set(r.id, set);
         }
+        // Surface the vendor's registered copies on the row (read-only,
+        // `inherited`). The backend duplicates them onto the entry on save.
+        const vendorDocs = (line.documents ?? []).filter(
+          (d) => d.doc_type === "aadhar_gst_copy" || d.doc_type === "agreement_copy",
+        );
+        const ownDocs = r.documents.filter((d) => !d.inherited);
+        const mergedDocs: RowDoc[] = [
+          ...ownDocs,
+          ...vendorDocs
+            .filter((vd) => !ownDocs.some((od) => od.doc_type === vd.doc_type))
+            .map((vd) => ({ id: vd.id, file_name: vd.file_name, doc_type: vd.doc_type, inherited: true })),
+        ];
         return {
           ...r, _dirty: true,
           particular_name: line.particular_name,
@@ -272,6 +356,9 @@ export function SpreadsheetEntryGrid({
           bank_account_name: r.bank_account_name || line.bank_account_name || "",
           bank_account_number: r.bank_account_number || line.bank_account_number || "",
           ifsc_code: r.ifsc_code || line.ifsc_code || "",
+          documents: mergedDocs,
+          has_aadhar_gst_copy: r.has_aadhar_gst_copy || vendorDocs.some((d) => d.doc_type === "aadhar_gst_copy"),
+          has_agreement_copy: r.has_agreement_copy || vendorDocs.some((d) => d.doc_type === "agreement_copy"),
         };
       }
       if (r.id) {
@@ -411,17 +498,23 @@ export function SpreadsheetEntryGrid({
           <button
             type="button"
             onClick={(e) => { e.stopPropagation(); openDocument(doc.id); }}
-            title={doc.file_name}
+            title={doc.inherited ? `${doc.file_name} (from vendor)` : doc.file_name}
             className="flex items-center gap-1 min-w-0 text-primary hover:underline">
             <FileText size={12} className="flex-shrink-0" />
             <span className="truncate max-w-[110px]">{doc.file_name}</span>
           </button>
-          <button
-            onClick={(e) => { e.stopPropagation(); void deleteDoc(doc.id, row.id!, doc.file_name); }}
-            className="p-0.5 text-gray-400 hover:text-red-600"
-            title="Remove">
-            <X size={12} />
-          </button>
+          {doc.inherited ? (
+            // Vendor-inherited copy — read-only until the entry is saved (the
+            // backend then attaches the entry's own copy).
+            <span className="text-[9px] uppercase tracking-wide text-muted-foreground/70">vendor</span>
+          ) : (
+            <button
+              onClick={(e) => { e.stopPropagation(); void deleteDoc(doc.id, row.id!, doc.file_name); }}
+              className="p-0.5 text-gray-400 hover:text-red-600"
+              title="Remove">
+              <X size={12} />
+            </button>
+          )}
         </div>
       );
     }
@@ -482,14 +575,26 @@ export function SpreadsheetEntryGrid({
   }, [uploadingDocs, queuedTick, uploadDoc, deleteDoc]);
 
   const columns = useMemo<SheetColumn<Row>[]>(() => [
+    // Row-select checkbox — used by the "Delete selected" toolbar action.
+    { key: "_select", header: "", type: "action", width: 36,
+      render: (r) => (
+        <input
+          type="checkbox"
+          aria-label="Select row"
+          checked={selectedRowKeys.has(r._key)}
+          onChange={() => toggleRowSelected(r._key)}
+          onClick={(e) => e.stopPropagation()}
+          className="cursor-pointer align-middle"
+        />
+      ) },
     // SR. no — read-only sequential row number (matches the Excel template's
     // first column). The grid's left gutter still shows the spreadsheet row.
     { key: "sr_no", header: "SR. no", type: "action", width: 56,
       render: (_r, i) => (
         <span className="block text-center text-[12px] tabular-nums text-muted-foreground">{(i ?? 0) + 1}</span>
       ) },
-    { key: "particular_name", header: "Party Name", type: "select", width: 180,
-      placeholder: "Type party name…",
+    { key: "particular_name", header: "Vendor Name", type: "select", width: 180,
+      placeholder: "Type vendor name…",
       renderEdit: (row, value) => (
         <PartyNameCombobox
           bare
@@ -497,7 +602,7 @@ export function SpreadsheetEntryGrid({
           lines={lines}
           onPick={(l) => applyParticular(row._key, l.particular_name, l)}
           onType={(name) => applyParticular(row._key, name)}
-          placeholder="Type party name…"
+          placeholder="Type vendor name…"
         />
       ),
     },
@@ -540,17 +645,19 @@ export function SpreadsheetEntryGrid({
     // via the entry-detail drawer if a different one is wanted. The DB column
     // stays NOT NULL so the placeholder keeps the backend constraint satisfied.
     { key: "description", header: "Description", type: "text", width: 220, placeholder: "Type…" },
-    // Budget — read-only, mirrors the linked budget line's amount (set in onCellChange).
-    { key: "budget_allocated", header: "Budget", type: "computed", width: 120, format: inr,
-      compute: (r) => (r.budget_allocated === null || r.budget_allocated === undefined ? null : num(r.budget_allocated)) },
-    { key: "total_bill_amount", header: "Total Bill Received", type: "number", width: 150, placeholder: "0.00" },
-    { key: "advance_paid", header: "Advanced /Paid Till Date", type: "number", width: 160, placeholder: "0.00" },
-    // Balance Amt Payable — read-only, Total Bill − Advance.
-    { key: "balance_amt_payable", header: "Balance Amt Payable", type: "computed", width: 150, format: inr,
+    // Budget — editable. Seeded from the linked budget line's amount when a
+    // Party Name is picked (applyParticular), but overwritable; on Save the
+    // typed value is pushed back to the budget line's budgeted_amount.
+    { key: "budget_allocated", header: "Budget", type: "number", width: 120, placeholder: "0" },
+    { key: "total_bill_amount", header: "Total Bill Received", type: "number", width: 150, placeholder: "0" },
+    { key: "advance_paid", header: "Advanced /Paid Till Date", type: "number", width: 160, placeholder: "0" },
+    // Balance Amt Payable — auto = Total Bill − Advance (read-only, plain number).
+    { key: "balance_amt_payable", header: "Balance Amt Payable", type: "computed", width: 150, format: fmtPlain,
       compute: (r) => round2(num(r.total_bill_amount) - num(r.advance_paid)) },
-    { key: "amount_to_be_paid", header: "Amount to be paid now", type: "number", width: 160, placeholder: "0.00" },
-    // Pending — manual entry (production-house template column).
-    { key: "pending_amount", header: "Pending Amount", type: "number", width: 140, placeholder: "0.00" },
+    { key: "amount_to_be_paid", header: "Amount to be paid now", type: "number", width: 160, placeholder: "0" },
+    // Pending — auto = Balance − Amount to be paid now (read-only, plain number).
+    { key: "pending_amount", header: "Pending Amount", type: "computed", width: 140, format: fmtPlain,
+      compute: (r) => round2((num(r.total_bill_amount) - num(r.advance_paid)) - num(r.amount_to_be_paid)) },
     { key: "cgst_rate", header: "CGST %", type: "select", width: 90, numeric: true,
       placeholder: "0", options: () => [0, 2.5, 6, 9, 14] },
     { key: "cgst_amt", header: "CGST ₹", type: "computed", width: 110, format: inr,
@@ -590,7 +697,7 @@ export function SpreadsheetEntryGrid({
     // Remarks — free text (production-house template column).
     { key: "remarks", header: "Remarks", type: "text", width: 200, placeholder: "Type…" },
     ...extraSheetCols,
-  ], [lines, extraSheetCols, renderDocCell, taxonomy, applyParticular]);
+  ], [lines, extraSheetCols, renderDocCell, taxonomy, applyParticular, selectedRowKeys]);
 
   // ── Realtime-merge plumbing ────────────────────────────────────────────
   // Tracks which fields the local user has edited per saved entry id, so an
@@ -626,13 +733,17 @@ export function SpreadsheetEntryGrid({
       particular_name: r.particular_name,
       budget_line_id: r.budget_line_id,
       description: r.description,
-      // Budget mirrors the linked budget line's amount (set in onCellChange);
-      // display-only — not part of any budget aggregation on the backend.
+      // Budget is editable; the typed value is also pushed back to the linked
+      // budget line's budgeted_amount on Save (see resolvePayload). This is the
+      // entry's denormalized copy for display/export.
       budget_allocated: num(r.budget_allocated),
       total_bill_amount: num(r.total_bill_amount),
       advance_paid: num(r.advance_paid),
+      // Balance and Pending are auto-derived (not typed) — persist the computed
+      // values so the stored columns / exports stay correct.
+      balance_amt_payable: round2(num(r.total_bill_amount) - num(r.advance_paid)),
       amount_to_be_paid: amount,
-      pending_amount: num(r.pending_amount),
+      pending_amount: round2((num(r.total_bill_amount) - num(r.advance_paid)) - amount),
       cgst_rate: num(r.cgst_rate),
       sgst_rate: num(r.sgst_rate),
       igst_rate: num(r.igst_rate),
@@ -665,12 +776,14 @@ export function SpreadsheetEntryGrid({
       }
       const d: Row = { ...r, _dirty: true, [field]: value } as Row;
       // Party Name (particular_name) is handled by applyParticular via the
-      // PartyNameCombobox — not through this generic path. Changing Head/Sub
-      // directly still clears the dependent particular + budget link.
+      // PartyNameCombobox. Changing Head/Sub only invalidates the budget-line
+      // LINK (a line is head+sub+particular) — it must NOT erase a Party Name
+      // the user typed first. The dropped budget_line_id is re-resolved (or a
+      // new line created) for the new head+sub+party on Save (see resolvePayload).
       if (field === "head_of_expense") {
-        d.sub_head_of_expense = ""; d.particular_name = ""; d.budget_line_id = "";
+        d.sub_head_of_expense = ""; d.budget_line_id = "";
       } else if (field === "sub_head_of_expense") {
-        d.particular_name = ""; d.budget_line_id = "";
+        d.budget_line_id = "";
       }
       return d;
     }));
@@ -712,6 +825,7 @@ export function SpreadsheetEntryGrid({
           budget_allocated: Number(remote.budget_allocated ?? 0),
           total_bill_amount: Number(remote.total_bill_amount ?? 0),
           advance_paid: Number(remote.advance_paid ?? 0),
+          balance_amt_payable: Number(remote.balance_amt_payable ?? 0),
           amount_to_be_paid: Number(remote.amount_to_be_paid ?? 0),
           pending_amount: Number(remote.pending_amount ?? 0),
           cgst_rate: Number(remote.cgst_rate ?? 0),
@@ -752,6 +866,7 @@ export function SpreadsheetEntryGrid({
         budget_allocated: Number(remote.budget_allocated ?? prev[idx].budget_allocated),
         total_bill_amount: Number(remote.total_bill_amount ?? prev[idx].total_bill_amount),
         advance_paid: Number(remote.advance_paid ?? prev[idx].advance_paid),
+        balance_amt_payable: Number(remote.balance_amt_payable ?? prev[idx].balance_amt_payable),
         amount_to_be_paid: Number(remote.amount_to_be_paid ?? prev[idx].amount_to_be_paid),
         pending_amount: Number(remote.pending_amount ?? prev[idx].pending_amount),
         cgst_rate: Number(remote.cgst_rate ?? prev[idx].cgst_rate),
@@ -778,16 +893,68 @@ export function SpreadsheetEntryGrid({
 
   const addRows = () => setRows((r) => [...r, ...Array.from({ length: 5 }, blankRow)]);
 
+  const toggleRowSelected = (key: number) => {
+    setSelectedRowKeys((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
+
+  // Delete the ticked rows. Draft (unsaved) rows are removed from state
+  // instantly; saved rows are soft-deleted on the server (best-effort — the
+  // backend only allows deleting one's own PENDING entries, so already-submitted
+  // rows are reported and kept via a reload).
+  const deleteSelected = async () => {
+    const targets = rows.filter((r) => selectedRowKeys.has(r._key));
+    if (targets.length === 0) return;
+    const savedTargets = targets.filter((r) => r.id);
+    const draftCount = targets.length - savedTargets.length;
+
+    const ok = await confirm({
+      title: `Delete ${targets.length} row${targets.length === 1 ? "" : "s"}?`,
+      description:
+        savedTargets.length > 0
+          ? `${draftCount} unsaved draft${draftCount === 1 ? "" : "s"} and ${savedTargets.length} saved entr${savedTargets.length === 1 ? "y" : "ies"} will be removed. Saved entries are permanently deleted.`
+          : "The selected draft rows will be removed.",
+      confirmLabel: "Delete",
+      tone: "destructive",
+    });
+    if (!ok) return;
+
+    // Remove all selected from view immediately, then refresh the draft cache.
+    setRows((prev) => {
+      const next = prev.filter((r) => !selectedRowKeys.has(r._key));
+      saveDrafts(projectId, selectedDate, next);
+      return next;
+    });
+    setSelectedRowKeys(new Set());
+
+    // Soft-delete saved entries on the server.
+    let failures = 0;
+    for (const r of savedTargets) {
+      try {
+        await api.delete(`/entries/${r.id}`);
+      } catch {
+        failures += 1;
+      }
+    }
+    if (failures > 0) {
+      toast.error(`${failures} saved entr${failures === 1 ? "y" : "ies"} could not be deleted (already submitted or raised).`);
+      setReloadTick((t) => t + 1); // resync so undeletable rows reappear
+    } else if (targets.length > 0) {
+      toast.success(`Deleted ${targets.length} row${targets.length === 1 ? "" : "s"}`);
+    }
+  };
+
   // Nothing persists until this runs — no autosave. Save all validates every
   // non-blank draft row, then creates new rows / patches edited saved rows,
   // and finally bundles them into the next Payment Requisition.
   const saveAll = async () => {
-    // Blank-row predicate: only check fields the user can actually edit on
-    // the spreadsheet. `vendor_name` is excluded (no column; auto-defaulted
-    // at save time).
-    const isBlank = (r: Row) =>
-      !r.head_of_expense && !r.sub_head_of_expense && !r.particular_name &&
-      !r.description && !r.total_bill_amount && !r.amount_to_be_paid;
+    // Blank-row predicate (module-level isBlankRow): only checks fields the
+    // user can actually edit; `vendor_name` is excluded (auto-defaulted at save).
+    const isBlank = isBlankRow;
 
     // Every entry here MUST correspond to a visible column on the spreadsheet
     // — otherwise the user can't satisfy the validation. Vendor was removed
@@ -796,7 +963,7 @@ export function SpreadsheetEntryGrid({
     const REQUIRED: { field: keyof Row; label: string; missing: (r: Row) => boolean }[] = [
       { field: "head_of_expense",     label: "Head of Expense", missing: (r) => !r.head_of_expense },
       { field: "sub_head_of_expense", label: "Sub-Head",        missing: (r) => !r.sub_head_of_expense },
-      { field: "particular_name",     label: "Party Name",      missing: (r) => !r.particular_name.trim() },
+      { field: "particular_name",     label: "Vendor Name",     missing: (r) => !r.particular_name.trim() },
       { field: "description",         label: "Description",     missing: (r) => !r.description.trim() },
       { field: "total_bill_amount",   label: "Total Bill > 0",  missing: (r) => num(r.total_bill_amount) <= 0 },
     ];
@@ -835,16 +1002,37 @@ export function SpreadsheetEntryGrid({
     const lineIdCache = new Map<string, string>();
     const resolvePayload = async (r: Row) => {
       let budgetLineId = r.budget_line_id;
+      const typedBudget = r.budget_allocated === null || r.budget_allocated === undefined ? null : num(r.budget_allocated);
       if (!budgetLineId && r.head_of_expense && r.sub_head_of_expense && r.particular_name.trim()) {
         const cacheKey = `${r.head_of_expense}|${r.sub_head_of_expense}|${r.particular_name.trim().toLowerCase()}`;
         const cached = lineIdCache.get(cacheKey);
         if (cached) {
           budgetLineId = cached;
         } else {
-          const { line, created } = await ensureBudgetLine(r.head_of_expense, r.sub_head_of_expense, r.particular_name);
+          // Seed the new line with the budget the user typed in the BUDGET cell.
+          const { line, created } = await ensureBudgetLine(
+            r.head_of_expense, r.sub_head_of_expense, r.particular_name, typedBudget ?? 0,
+          );
           budgetLineId = line.id;
           lineIdCache.set(cacheKey, line.id);
           if (created) createdLines += 1;
+        }
+      }
+      // Push an edited BUDGET back to the existing budget line so the Movie
+      // Budget page / breakdown rollups reflect it. Only when the typed value
+      // differs from the line's current budgeted_amount (avoids redundant PATCH
+      // and overwriting with a stale 0 on untouched rows).
+      if (budgetLineId && typedBudget !== null) {
+        const line = lines.find((l) => l.id === budgetLineId);
+        if (line && num((line as any).budgeted_amount) !== typedBudget) {
+          try {
+            await api.patch(`/budget-lines/${budgetLineId}`, { budgeted_amount: typedBudget });
+            setLines((prev) => prev.map((l) =>
+              l.id === budgetLineId ? ({ ...l, budgeted_amount: typedBudget } as BudgetLine) : l,
+            ));
+          } catch (err: any) {
+            toast.error(err?.message || "Could not update the budget line amount");
+          }
         }
       }
       return { ...buildEntryPayload(r), budget_line_id: budgetLineId };
@@ -933,6 +1121,10 @@ export function SpreadsheetEntryGrid({
       }
       setChainPickerOpen(false);
       setPendingStampIds([]);
+      // The just-raised entries are now stamped — clear the draft cache and
+      // reload so they drop out and the next PR starts empty (PR-wise).
+      clearDrafts(projectId, selectedDate);
+      setReloadTick((t) => t + 1);
       onSaved();
     } catch (err) {
       const e = err as { message?: string };
@@ -979,6 +1171,12 @@ export function SpreadsheetEntryGrid({
           <Button variant="outline" size="sm" className="h-9 gap-1.5 text-sm" onClick={addRows}>
             <Plus size={15} /> Add rows
           </Button>
+          {selectedRowKeys.size > 0 && (
+            <Button variant="destructive" size="sm" className="h-9 gap-1.5 text-sm"
+              disabled={saving} onClick={deleteSelected}>
+              <Trash2 size={15} /> Delete selected ({selectedRowKeys.size})
+            </Button>
+          )}
           <Button size="sm" disabled={saving}
             className="h-9 gap-1.5 text-sm bg-primary hover:bg-primary-hover" onClick={saveAll}>
             <Save size={15} /> {saving ? "Saving…" : "Save all"}

@@ -20,6 +20,46 @@ async def _next_entry_number(db: AsyncSession, project_id: str) -> int:
     return (result.scalar() or 0) + 1
 
 
+async def _copy_vendor_documents(db: AsyncSession, entry: Entry, budget_line_id: str) -> None:
+    """Duplicate a registered vendor's Aadhar/GST + Agreement copies onto a new
+    entry so the PR carries its own documents. Best-effort — never raises."""
+    from app.models.document import Document, DocumentType
+    from app.services.doc_storage import document_path, save_document, build_document_key
+
+    COPY_TYPES = (DocumentType.AADHAR_GST_COPY, DocumentType.AGREEMENT_COPY)
+    try:
+        vendor_docs = (await db.execute(
+            select(Document)
+            .where(Document.budget_line_id == budget_line_id)
+            .where(Document.doc_type.in_(COPY_TYPES))
+        )).scalars().all()
+        for vd in vendor_docs:
+            try:
+                src = document_path(vd.s3_key)
+                if not src.exists():
+                    continue
+                key = build_document_key(entry.project_id, entry.id, vd.file_name)
+                save_document(src.read_bytes(), key)
+                db.add(Document(
+                    entry_id=entry.id,
+                    file_name=vd.file_name,
+                    mime_type=vd.mime_type,
+                    s3_key=key,
+                    size_bytes=vd.size_bytes,
+                    doc_type=vd.doc_type,
+                ))
+                if vd.doc_type == DocumentType.AADHAR_GST_COPY:
+                    entry.has_aadhar_gst_copy = True
+                elif vd.doc_type == DocumentType.AGREEMENT_COPY:
+                    entry.has_agreement_copy = True
+            except OSError:
+                continue
+        await db.flush()
+    except Exception:
+        # Document copying must never block entry creation.
+        pass
+
+
 async def _add_audit(db: AsyncSession, entry_id: str, user_id: str, action: str):
     db.add(AuditLog(entry_id=entry_id, user_id=user_id, action=action))
 
@@ -132,6 +172,11 @@ async def create_entry(db: AsyncSession, project_id: str, data: dict, user: User
             # instead of repeatedly colliding on the same next number.
             await asyncio.sleep(random.uniform(0.0, 0.03 * (attempt + 1)))
             continue
+        # Copy the linked vendor's (budget line's) registered documents onto
+        # this entry so the PR is self-contained. Best-effort: a missing file
+        # never blocks entry creation.
+        if data.get("budget_line_id"):
+            await _copy_vendor_documents(db, entry, data["budget_line_id"])
         await _add_audit(db, entry.id, user.id, "Entry created")
         await db.commit()
         await db.refresh(entry)

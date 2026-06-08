@@ -67,6 +67,8 @@ class BudgetLine(Base):
     bank_account_name: Mapped[str] = mapped_column(String(300), default="", nullable=False)
     bank_account_number: Mapped[str] = mapped_column(String(50), default="", nullable=False)
     ifsc_code: Mapped[str] = mapped_column(String(20), default="", nullable=False)
+    # Vendor-registration free-text field (e.g. "Linked" / "Not linked").
+    pan_aadhar_link_status: Mapped[str] = mapped_column(String(120), default="", nullable=False, server_default="")
 
     # Per-row values for user-added columns (see projects.extra_columns).
     extra: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
@@ -84,3 +86,5 @@ class BudgetLine(Base):
 
     project: Mapped["Project"] = relationship("Project")
     entries: Mapped[list["Entry"]] = relationship("Entry", back_populates="budget_line")
+    # Vendor-registration documents (Aadhar/GST copy, Agreement copy).
+    documents: Mapped[list["Document"]] = relationship("Document", back_populates="budget_line")

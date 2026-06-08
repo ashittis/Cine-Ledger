@@ -149,6 +149,11 @@ function EditableSheetInner<R extends Record<string, any>>(
   // ── Active cell + selection ────────────────────────────────────────────
   const [active, setActive] = useState<ActiveCell | null>(null);
   const [range, setRange] = useState<CellRange | null>(null);
+  // Raw text being typed in a numeric cell. The model stores a Number, but a
+  // controlled value would drop an in-progress trailing "." (Number("1.")===1),
+  // making decimals untypeable — so while a numeric cell is focused we show its
+  // raw keystrokes and only fall back to the canonical number on blur.
+  const [numDraft, setNumDraft] = useState<{ key: string; raw: string } | null>(null);
   const dragSelect = useRef<ActiveCell | null>(null); // anchor for drag
   const fillFrom = useRef<ActiveCell | null>(null);   // anchor for drag-fill
   const fillRange = useRef<CellRange | null>(null);
@@ -845,16 +850,32 @@ function EditableSheetInner<R extends Record<string, any>>(
                       <td key={c.key} data-cell data-ri={ri} className={base} onMouseDown={onCellMouseDown}>
                         <input
                           ref={(el) => { cellRefs.current[cellKey(ri, ci)] = el; }}
-                          type={c.type === "number" ? "number" : "text"}
-                          value={value === null || value === undefined ? "" : (value as any)}
+                          // Always a text input — even for numbers. type="number"
+                          // renders spinner arrows AND reports selectionStart/End as
+                          // null, which breaks the caret-at-edge guard that drives
+                          // left/right cell navigation. inputMode keeps the numeric
+                          // keypad on mobile; we validate numeric input below.
+                          type="text"
+                          inputMode={c.type === "number" ? "decimal" : undefined}
+                          value={
+                            c.type === "number" && numDraft && numDraft.key === cellKey(ri, ci)
+                              ? numDraft.raw
+                              : value === null || value === undefined ? "" : (value as any)
+                          }
                           placeholder={c.placeholder}
                           onFocus={() => { setActive({ ri, ci }); setRange({ r0: ri, c0: ci, r1: ri, c1: ci }); }}
+                          onBlur={() => { if (c.type === "number") setNumDraft(null); }}
                           onChange={(e) => {
                             const raw = e.target.value;
-                            wrappedCellChange(
-                              k, c.key,
-                              c.type === "number" ? (raw === "" ? null : Number(raw)) : raw,
-                            );
+                            if (c.type === "number") {
+                              // Allow empty, an optional leading minus and a single
+                              // decimal point; reject anything else (letters, etc.).
+                              if (!/^-?\d*\.?\d*$/.test(raw)) return;
+                              setNumDraft({ key: cellKey(ri, ci), raw });
+                              wrappedCellChange(k, c.key, raw === "" ? null : Number(raw));
+                            } else {
+                              wrappedCellChange(k, c.key, raw);
+                            }
                           }}
                           className={`w-full bg-transparent outline-none text-sm ${
                             c.type === "number" ? "text-right font-mono" : ""

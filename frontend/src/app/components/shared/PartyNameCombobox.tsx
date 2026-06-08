@@ -33,7 +33,7 @@ export function PartyNameCombobox({
   lines,
   onPick,
   onType,
-  placeholder = "Type party name…",
+  placeholder = "Type vendor name…",
   bare,
 }: Props) {
   const [open, setOpen] = useState(false);
@@ -119,8 +119,8 @@ export function PartyNameCombobox({
             {filtered.length === 0 ? (
               <p className="px-3 py-2 text-[12px] text-muted-foreground">
                 {query.trim()
-                  ? <>No match — press Enter to use <span className="font-medium text-foreground">&quot;{query.trim()}&quot;</span> as a new party.</>
-                  : "No budget lines yet."}
+                  ? <>No match — press Enter to use <span className="font-medium text-foreground">&quot;{query.trim()}&quot;</span> as a new vendor.</>
+                  : "No vendors yet."}
               </p>
             ) : (
               filtered.map((l) => {

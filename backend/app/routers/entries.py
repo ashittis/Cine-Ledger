@@ -472,6 +472,7 @@ async def list_project_entries(
     head: str | None = None,
     sub_head: str | None = None,
     budget_line_id: str | None = None,
+    unstamped: bool = False,
     page: int = 1,
     limit: int = 100,
     db: AsyncSession = Depends(get_db),
@@ -510,6 +511,11 @@ async def list_project_entries(
         q = q.where(Entry.sub_head_of_expense == sub_head)
     if budget_line_id:
         q = q.where(Entry.budget_line_id == budget_line_id)
+    # `unstamped` scopes to entries not yet bundled into a PR — used by the
+    # New-PR sheet so a freshly-raised PR's entries drop out and the next PR
+    # starts empty (PR-wise, not day-wise).
+    if unstamped:
+        q = q.where(Entry.payment_req_no.is_(None))
 
     q = q.order_by(Entry.entry_date.desc(), Entry.entry_number.asc())
 
@@ -704,8 +710,13 @@ async def delete_entry(
     await _assert_pr_allows_line_item_edit(db, entry)
     if entry.created_by_id != current_user.id:
         raise HTTPException(status_code=403, detail="You can only delete your own entries")
-    if entry.status != EntryStatus.PENDING:
-        raise HTTPException(status_code=400, detail="Only pending entries can be deleted")
+    # Deletable until the money is committed. APPROVED / PAYMENT_RELEASED are
+    # finalized and stay protected; anything still in the draft→review stage can
+    # be removed (the PR guard above already blocks entries locked into an
+    # in-flight or paid PR).
+    DELETABLE = {EntryStatus.PENDING, EntryStatus.UNDER_REVIEW, EntryStatus.FLAGGED}
+    if entry.status not in DELETABLE:
+        raise HTTPException(status_code=400, detail="This entry can no longer be deleted (it is approved or paid).")
 
     project_id = entry.project_id
     entry_date = entry.entry_date

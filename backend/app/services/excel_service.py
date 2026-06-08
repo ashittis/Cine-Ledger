@@ -46,7 +46,7 @@ STATUS_COLORS = {
 # goes SR. no → Party Name directly.
 COLUMNS = [
     ("sr_no",            "SR. no",                  6),
-    ("particular_name",  "Party Name",             22),
+    ("particular_name",  "Vendor Name",            22),
     ("category",         "Head of Expenses",       24),
     ("description",      "Description",            38),
     ("budget_allocated", "Budget",                 14),
@@ -298,7 +298,7 @@ def values_get(entry, key: str):
 _PENDING_PR_COLUMNS: list[tuple[str, str, int]] = [
     ("head_of_expense",      "Head of Expense", 26),
     ("sub_head_of_expense",  "Sub Head",        20),
-    ("particular_name",      "Particular",      26),
+    ("particular_name",      "Vendor Name",     26),
     ("vendor_name",          "Vendor",          22),
     ("budgeted",             "Budgeted",        16),
     ("paid",                 "Paid (Released)", 16),
@@ -622,7 +622,7 @@ async def generate_daily_sheet(project_id: str, sheet_date: date) -> str | None:
 _BUDGET_COLUMNS = [
     ("head_of_expense",      "Head of Expense",   24),
     ("sub_head_of_expense",  "Sub Head",          22),
-    ("particular_name",      "Particular",        24),
+    ("particular_name",      "Vendor Name",       24),
     ("budgeted_amount",      "Budgeted / Contract", 18),
     ("paid_amount",          "Paid",              14),
     ("balance",              "Balance",           14),

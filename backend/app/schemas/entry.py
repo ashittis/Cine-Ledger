@@ -22,6 +22,7 @@ class EntryCreate(BaseModel):
     budget_allocated: Decimal = Decimal(0)
     total_bill_amount: Decimal
     advance_paid: Decimal = Decimal(0)
+    balance_amt_payable: Decimal = Decimal(0)
     amount_to_be_paid: Decimal
     gst_amount: Decimal = Decimal(0)
     tds_amount: Decimal = Decimal(0)
@@ -101,6 +102,7 @@ class EntryUpdate(BaseModel):
     budget_allocated: Decimal | None = None
     total_bill_amount: Decimal | None = None
     advance_paid: Decimal | None = None
+    balance_amt_payable: Decimal | None = None
     amount_to_be_paid: Decimal | None = None
     gst_amount: Decimal | None = None
     tds_amount: Decimal | None = None

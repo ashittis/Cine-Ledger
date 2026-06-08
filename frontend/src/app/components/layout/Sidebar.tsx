@@ -8,7 +8,7 @@ import { api } from "@/app/lib/api";
 import {
   LayoutDashboard, Users, FileSpreadsheet,
   FolderOpen, Film, ChevronLeft, Package, Wallet, Layers, ClipboardList,
-  CalendarRange, Hourglass, Banknote, Inbox,
+  CalendarRange, Hourglass, Banknote, Inbox, BookUser,
   type LucideIcon,
 } from "lucide-react";
 import { cn } from "@/app/components/ui/utils";
@@ -87,6 +87,7 @@ function buildModel(
       { to: `${base}/budget`, label: "Total Movie Budget", icon: Wallet },
       { to: `${base}/movie-budget`, label: "Movie Budget", icon: ClipboardList },
       { to: `${base}/daily-budget`, label: "Shoot Schedules", icon: CalendarRange },
+      { to: `${base}/vendors`, label: "Vendor Registration", icon: BookUser },
     ];
 
     // EXECUTE + TRACK differ per role because the default landing page
@@ -96,8 +97,11 @@ function buildModel(
     // Preserve that behaviour by routing each role's `base` link through
     // the matching group.
     const isAccountsTeam = roleSeg === "accounts-team";
-    // PR Inbox link points to the global inbox, filtered to this project.
-    const prInboxHref = `/${roleSeg}/inbox?project_id=${inProject[2]}`;
+    // PR Inbox link stays inside the project so the project sidebar persists
+    // (a project-scoped route under .../projects/[id]/inbox renders the same
+    // inbox filtered to this project). A global ?project_id link would drop the
+    // user back to the bare cross-project nav.
+    const prInboxHref = `${base}/inbox`;
     const executeItems: NavItem[] = isAccountsTeam
       ? [
           { to: base, label: "New Payment Requisition", icon: FileSpreadsheet, end: true },
@@ -169,9 +173,10 @@ function buildModel(
       ];
       break;
     case "accounts_team":
+      // PRs are viewed inside a project only (project sidebar → PR Inbox), so
+      // no cross-project PR Inbox at the top level.
       items = [
         { to: "/accounts-team", label: "Projects", icon: Film, end: true },
-        { to: "/accounts-team/inbox", label: "PR Inbox", icon: Inbox },
       ];
       break;
     case "audit":

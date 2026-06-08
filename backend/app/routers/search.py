@@ -115,7 +115,9 @@ async def global_search(
     e_q = (
         select(Entry)
         .options(
-            noload(Entry.documents),
+            # Load documents so search results can show the Bill / Agreement /
+            # Aadhar-GST copy columns with clickable view links.
+            selectinload(Entry.documents),
             noload(Entry.audit_logs),
             selectinload(Entry.created_by),
         )

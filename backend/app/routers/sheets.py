@@ -152,6 +152,7 @@ async def list_payment_requisitions(
     rows = (await db.execute(
         select(
             Entry.payment_req_no,
+            func.max(Entry.payment_req_id).label("pr_id"),
             func.count(Entry.id).label("cnt"),
             func.max(Entry.entry_date).label("primary_date"),
             func.max(Entry.updated_at).label("last_updated"),
@@ -165,6 +166,9 @@ async def list_payment_requisitions(
     return [
         {
             "pr_number": int(r.payment_req_no),
+            # All entries in a PR share the same payment_req_id — surfaced so the
+            # PR Sheets "View" can open the in-app PR detail page.
+            "pr_id": r.pr_id,
             "entry_count": int(r.cnt),
             "primary_date": r.primary_date.strftime("%Y-%m-%d") if r.primary_date else None,
             "last_updated": r.last_updated.isoformat() if r.last_updated else None,
@@ -292,6 +296,49 @@ async def list_pending_pr_entries(
         (r["head_of_expense"] or "").lower(),
         (r["particular_name"] or "").lower(),
     ))
+    return {"rows": rows}
+
+
+@router.get("/{project_id}/payment-requisitions/pending-entries")
+async def list_pending_pr_entries_flat(
+    project_id: str,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Flat per-entry list of every stamped PR entry that still has a
+    non-zero Pending Amount (pending_amount != 0). One row per party/entry —
+    what the Pending PR screen shows so the accountant sees exactly which
+    parties still have something pending to pay.
+
+    Filter: payment_req_no IS NOT NULL AND pending_amount != 0.
+    """
+    await _assert_access(db, current_user, project_id)
+    from decimal import Decimal as _D
+
+    entries = (await db.execute(
+        select(Entry)
+        .where(Entry.project_id == project_id)
+        .where(Entry.deleted_at.is_(None))
+        .where(Entry.payment_req_no.is_not(None))
+        .where(Entry.pending_amount != _D("0"))
+        .order_by(Entry.payment_req_no.desc(), Entry.entry_number.asc())
+    )).scalars().all()
+
+    rows = [{
+        "entry_id": e.id,
+        "payment_req_no": e.payment_req_no,
+        "entry_date": e.entry_date.isoformat() if e.entry_date else None,
+        "party": e.particular_name or e.vendor_name or "—",
+        "vendor_name": e.vendor_name or None,
+        "head_of_expense": e.head_of_expense,
+        "sub_head_of_expense": e.sub_head_of_expense,
+        "total_bill_amount": str(e.total_bill_amount or _D("0")),
+        "advance_paid": str(e.advance_paid or _D("0")),
+        "balance_amt_payable": str(e.balance_amt_payable or _D("0")),
+        "amount_to_be_paid": str(e.amount_to_be_paid or _D("0")),
+        "pending_amount": str(e.pending_amount or _D("0")),
+        "status": e.status.value if hasattr(e.status, "value") else e.status,
+    } for e in entries]
     return {"rows": rows}
 
 

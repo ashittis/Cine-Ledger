@@ -13,7 +13,7 @@ export default function AccountsTeamProjectPRDetailPage() {
     <ProtectedRoute allowedRoles={["accounts_team"]}>
       <PRDetail
         prId={prId}
-        backHref={`/accounts-team/inbox?project_id=${encodeURIComponent(projectId)}`}
+        backHref={`/accounts-team/projects/${projectId}/inbox`}
         backLabel="Back to inbox"
       />
     </ProtectedRoute>

@@ -44,7 +44,9 @@ export const SUBHEADS: Record<string, string[]> = {
     "NAGARA BATTAS",
     "DIT BATTAS",
     "COMPANY ARTISTE PAYMENTS",
-    "COSTUME PURCHASE",
+    "HERO COSTUME PURCHASE",
+    "HEROINE COSTUME PURCHASE",
+    "OTHER ARTISTE COSTUME PURCHASE",
     "HERO",
     "HEROINE",
     "OTHER ARTISTE",
@@ -166,4 +168,7 @@ export interface BudgetLine {
   float_spend_amount?: number;
   balance: number;
   entry_count: number;
+  /** Vendor-registration extras. */
+  pan_aadhar_link_status?: string;
+  documents?: { id: string; doc_type: string; file_name: string }[];
 }

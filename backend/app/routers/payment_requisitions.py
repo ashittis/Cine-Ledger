@@ -41,7 +41,7 @@ from app.models.payment_requisition import PaymentRequisition, PRType, PRStatus
 from app.models.pr_approval_step import PRApprovalStep, PRStepStatus
 from app.schemas.payment_requisition import (
     PaymentRequisitionCreate, PaymentRequisitionUpdate, PaymentRequisitionOut,
-    PaymentRequisitionListItem, PRApprovalStepOut, PRLineItemOut,
+    PaymentRequisitionListItem, PRApprovalStepOut, PRLineItemOut, PRLineItemDoc,
     PRLineItemsRequest, PRReturnRequest, PRMarkPaidRequest, PRApproveRequest,
     PRRecallRequest, PRRaiseRequest,
 )
@@ -88,11 +88,17 @@ def _line_item_to_out(e: Entry) -> PRLineItemOut:
         department=e.department,
         total_bill_amount=e.total_bill_amount,
         advance_paid=e.advance_paid,
+        balance_amt_payable=e.balance_amt_payable,
         amount_to_be_paid=e.amount_to_be_paid,
+        pending_amount=e.pending_amount,
         gst_amount=e.gst_amount,
         tds_amount=e.tds_amount,
         net_payable=e.net_payable,
         payment_mode=e.payment_mode.value,
+        documents=[
+            PRLineItemDoc(id=d.id, doc_type=d.doc_type.value, file_name=d.file_name)
+            for d in (e.documents or [])
+        ],
     )
 
 
@@ -170,7 +176,7 @@ async def _load_pr_full(db: AsyncSession, pr_id: str) -> PaymentRequisition | No
         select(PaymentRequisition)
         .options(
             selectinload(PaymentRequisition.steps).selectinload(PRApprovalStep.approver),
-            selectinload(PaymentRequisition.line_items),
+            selectinload(PaymentRequisition.line_items).selectinload(Entry.documents),
             selectinload(PaymentRequisition.prepared_by),
             selectinload(PaymentRequisition.advance_holder),
             selectinload(PaymentRequisition.paid_by),

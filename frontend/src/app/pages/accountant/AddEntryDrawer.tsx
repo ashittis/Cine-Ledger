@@ -569,7 +569,7 @@ export function AddEntryDrawer({ open, onClose, projectId, editEntry, onSaved, s
             <h3 className="text-sm font-semibold text-gray-400 uppercase tracking-wide">Party & Compliance</h3>
             <div className="grid grid-cols-3 gap-4">
               <div className="space-y-1.5">
-                <Label className="text-sm">Vendor Name (Party Name) *</Label>
+                <Label className="text-sm">Vendor Name *</Label>
                 <Input {...register("vendor_name", { required: true })} className="h-10 text-base" placeholder="e.g. Prachi Enterprises" />
               </div>
               <div className="space-y-1.5">

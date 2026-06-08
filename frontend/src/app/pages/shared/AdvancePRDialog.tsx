@@ -114,7 +114,7 @@ export function AdvancePRDialog({ open, onClose, projectId, onRaised }: Props) {
         onRaised(created.id, created.pr_no);
       } else {
         const roleSeg = roleSegFor(user?.role);
-        router.push(`/${roleSeg}/pr/${created.id}`);
+        router.push(`/${roleSeg}/projects/${projectId}/pr/${created.id}`);
       }
     } catch (err) {
       const e = err as { message?: string };
