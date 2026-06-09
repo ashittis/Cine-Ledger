@@ -70,6 +70,22 @@ interface InvRow {
   documents: VendorDoc[];
 }
 
+// One merged row per unique Unit / Description for the read-only Item List tab.
+interface ItemAgg {
+  _key: number;
+  unit: string;
+  units: number;
+  rate: number;        // blended: price / units
+  price: number;
+  cgst_rate: number;   // blended: cgst_amount / price * 100
+  cgst_amount: number;
+  sgst_rate: number;
+  sgst_amount: number;
+  igst_rate: number;
+  igst_amount: number;
+  total_price: number;
+}
+
 let _seq = 1;
 
 const fromLine = (l: BudgetLineApi): InvRow => ({
@@ -104,10 +120,16 @@ const blankRow = (): InvRow => ({
 });
 
 const priceOf = (r: InvRow) => round2(num(r.no_of_units) * num(r.rate));
+const cgstAmtOf = (r: InvRow) => round2(priceOf(r) * num(r.cgst_rate) / 100);
+const sgstAmtOf = (r: InvRow) => round2(priceOf(r) * num(r.sgst_rate) / 100);
+const igstAmtOf = (r: InvRow) => round2(priceOf(r) * num(r.igst_rate) / 100);
 const totalPriceOf = (r: InvRow) => {
   const p = priceOf(r);
   return round2(p + p * (num(r.cgst_rate) + num(r.sgst_rate) + num(r.igst_rate)) / 100);
 };
+
+// Item identity for unit aggregation: trimmed, case-insensitive Unit / Description.
+const unitKey = (s: string) => s.trim().toLowerCase();
 
 const buildBody = (r: InvRow): Record<string, unknown> => ({
   kind: "inventory",
@@ -157,6 +179,9 @@ export function InventoryView() {
   useEffect(() => { draftRef.current = draftRows; }, [draftRows]);
   useEffect(() => { savedRef.current = savedRows; }, [savedRows]);
   const creating = useRef<Set<number>>(new Set());
+  // Keys of rows edited since the last save. Nothing is persisted until the
+  // user clicks "Save all" — typing never auto-creates a registered item.
+  const dirty = useRef<Set<number>>(new Set());
   const autosave = useAutoSave({ debounceMs: 600 });
 
   const load = useCallback(async () => {
@@ -173,6 +198,51 @@ export function InventoryView() {
   }, [projectId]);
 
   useEffect(() => { load(); }, [load]);
+
+  // Sum of No. of Units per item (keyed by Unit / Description) across all
+  // registered rows — drives the "Total Units" column.
+  const unitTotals = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const r of savedRows) {
+      const k = unitKey(r.unit);
+      if (!k) continue;
+      m.set(k, (m.get(k) ?? 0) + num(r.no_of_units));
+    }
+    return m;
+  }, [savedRows]);
+
+  // Merge all purchases of the same item into one read-only row for the Item List.
+  const itemAggRows = useMemo<ItemAgg[]>(() => {
+    const groups = new Map<string, ItemAgg>();
+    let key = 1;
+    for (const r of savedRows) {
+      const k = unitKey(r.unit);
+      if (!k) continue;
+      let g = groups.get(k);
+      if (!g) {
+        g = {
+          _key: key++, unit: r.unit.trim(), units: 0, rate: 0, price: 0,
+          cgst_rate: 0, cgst_amount: 0, sgst_rate: 0, sgst_amount: 0,
+          igst_rate: 0, igst_amount: 0, total_price: 0,
+        };
+        groups.set(k, g);
+      }
+      g.units += num(r.no_of_units);
+      g.price = round2(g.price + priceOf(r));
+      g.cgst_amount = round2(g.cgst_amount + cgstAmtOf(r));
+      g.sgst_amount = round2(g.sgst_amount + sgstAmtOf(r));
+      g.igst_amount = round2(g.igst_amount + igstAmtOf(r));
+      g.total_price = round2(g.total_price + totalPriceOf(r));
+    }
+    // Derive blended rate / percentages so each row stays internally consistent.
+    for (const g of groups.values()) {
+      g.rate = g.units ? round2(g.price / g.units) : 0;
+      g.cgst_rate = g.price ? round2(g.cgst_amount / g.price * 100) : 0;
+      g.sgst_rate = g.price ? round2(g.sgst_amount / g.price * 100) : 0;
+      g.igst_rate = g.price ? round2(g.igst_amount / g.price * 100) : 0;
+    }
+    return Array.from(groups.values());
+  }, [savedRows]);
 
   const patchRow = (key: number, mut: (r: InvRow) => InvRow) => {
     setDraftRows((p) => p.map((r) => (r._key === key ? mut(r) : r)));
@@ -224,8 +294,10 @@ export function InventoryView() {
         ? { ...r, head_of_expense: String(value ?? ""), sub_head_of_expense: "" }
         : ({ ...r, [field]: value } as InvRow),
     );
-    queueMicrotask(() => scheduleSave(key));
-  }, [scheduleSave]);
+    // Local edit only — mark the row dirty; it persists when the user clicks "Save all".
+    dirty.current.add(key);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const addDraftRows = () => setDraftRows((p) => [...p, ...Array.from({ length: 5 }, blankRow)]);
 
@@ -252,11 +324,26 @@ export function InventoryView() {
   const flushAndSave = async () => {
     setSavingList(true);
     try {
+      const keys = new Set<number>();
+      // New draft rows that are complete enough to create.
       for (const r of draftRef.current) {
-        if (!r.id && canCreate(r) && !creating.current.has(r._key)) scheduleSave(r._key);
+        if (!r.id && canCreate(r)) keys.add(r._key);
+      }
+      // Existing saved rows that were edited (e.g. in the Registered items tab).
+      for (const k of dirty.current) {
+        const r = savedRef.current.find((x) => x._key === k);
+        if (r?.id) keys.add(k);
+      }
+      for (const k of keys) {
+        if (!creating.current.has(k)) scheduleSave(k);
       }
       await autosave.flushAll();
+      dirty.current.clear();
       toast.success("All changes saved");
+      // Reset the register form to a clean set of empty rows and reload the
+      // saved list so the new items show up there (and only there).
+      setDraftRows(Array.from({ length: 5 }, blankRow));
+      await load();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Save failed");
     } finally {
@@ -267,7 +354,7 @@ export function InventoryView() {
   // ── Aadhar/GST copy upload/view/delete (needs a saved row id) ─────────────
   const uploadDoc = useCallback(async (row: InvRow, file: File) => {
     if (!row.id) {
-      toast.message("Fill Vendor Name, Head and Sub Head first — the item saves automatically, then upload.");
+      toast.message("Fill Vendor Name, Head and Sub Head, then click Save all — the copy uploads with the item.");
       return;
     }
     const busyKey = `${row._key}:aadhar_gst_copy`;
@@ -315,7 +402,7 @@ export function InventoryView() {
       );
     }
     // Draft row without an id yet: let the user pick a file now; it is queued
-    // and uploaded automatically once the row auto-saves and gets an id.
+    // and uploaded once the row is saved (via "Save all") and gets an id.
     if (!row.id) {
       const queued = queuedDocs.current.get(row._key);
       if (queued) {
@@ -366,18 +453,21 @@ export function InventoryView() {
     { key: "budgeted_amount", header: "Budget", type: "number", width: 130, placeholder: "0" },
     { key: "unit", header: "Unit / Description", type: "text", width: 190, placeholder: "e.g. pieces / metres" },
     { key: "no_of_units", header: "No. of Units", type: "number", width: 120, placeholder: "0" },
+    { key: "total_units", header: "Total Units", type: "computed", width: 110, format: fmtPlain, compute: (r) => unitTotals.get(unitKey(r.unit)) ?? 0, cellClass: "font-semibold" },
     { key: "rate", header: "Rate of Unit", type: "number", width: 130, placeholder: "0" },
     { key: "price", header: "Price", type: "computed", width: 130, format: fmtPlain, compute: (r) => priceOf(r) },
     { key: "cgst_rate", header: "CGST %", type: "select", width: 90, numeric: true, placeholder: "0", options: () => CGST_OPTS },
+    { key: "cgst_amount", header: "CGST Amount", type: "computed", width: 120, format: fmtPlain, compute: cgstAmtOf },
     { key: "sgst_rate", header: "SGST %", type: "select", width: 90, numeric: true, placeholder: "0", options: () => CGST_OPTS },
+    { key: "sgst_amount", header: "SGST Amount", type: "computed", width: 120, format: fmtPlain, compute: sgstAmtOf },
     { key: "igst_rate", header: "IGST %", type: "select", width: 90, numeric: true, placeholder: "0", options: () => IGST_OPTS },
+    { key: "igst_amount", header: "IGST Amount", type: "computed", width: 120, format: fmtPlain, compute: igstAmtOf },
     { key: "total_price", header: "Total Price", type: "computed", width: 140, format: fmtPlain, compute: (r) => totalPriceOf(r), cellClass: "font-semibold" },
     { key: "note", header: "Remarks", type: "text", width: 200, placeholder: "Remarks…" },
     { key: "bank_account_name", header: "Beneficiary Account Name", type: "text", width: 210 },
     { key: "bank_account_number", header: "Beneficiary Account Number", type: "text", width: 220 },
     { key: "ifsc_code", header: "Beneficiary IFSC Code", type: "text", width: 180 },
     { key: "pan_number", header: "PAN Number", type: "text", width: 150 },
-    { key: "aadhar_number", header: "Aadhar Number", type: "text", width: 160 },
     { key: "_aadhar_gst_copy", header: "Aadhar / GST Certificate Copy", type: "action", width: 210, render: (r) => renderDocCell(r) },
     { key: "_actions", header: "", type: "action", width: 48,
       render: (r) => (
@@ -386,7 +476,23 @@ export function InventoryView() {
           <Trash2 size={14} />
         </button>
       ) },
-  ], [taxonomy, renderDocCell, onDeleteRow]);
+  ], [taxonomy, renderDocCell, onDeleteRow, unitTotals]);
+
+  // Read-only column set for the Item List tab (merged, item-centric view).
+  const itemColumns = useMemo<SheetColumn<ItemAgg>[]>(() => [
+    { key: "unit", header: "Unit / Description", type: "text", width: 220, locked: () => true, cellClass: "font-semibold" },
+    { key: "no_of_units", header: "No. of Units", type: "computed", width: 120, format: fmtPlain, compute: (r) => r.units },
+    { key: "total_units", header: "Total Units", type: "computed", width: 110, format: fmtPlain, compute: (r) => r.units, cellClass: "font-semibold" },
+    { key: "rate", header: "Rate of Unit", type: "computed", width: 130, format: fmtPlain, compute: (r) => r.rate },
+    { key: "price", header: "Price", type: "computed", width: 130, format: fmtPlain, compute: (r) => r.price },
+    { key: "cgst_rate", header: "CGST %", type: "computed", width: 90, format: fmtPlain, compute: (r) => r.cgst_rate },
+    { key: "cgst_amount", header: "CGST Amount", type: "computed", width: 120, format: fmtPlain, compute: (r) => r.cgst_amount },
+    { key: "sgst_rate", header: "SGST %", type: "computed", width: 90, format: fmtPlain, compute: (r) => r.sgst_rate },
+    { key: "sgst_amount", header: "SGST Amount", type: "computed", width: 120, format: fmtPlain, compute: (r) => r.sgst_amount },
+    { key: "igst_rate", header: "IGST %", type: "computed", width: 90, format: fmtPlain, compute: (r) => r.igst_rate },
+    { key: "igst_amount", header: "IGST Amount", type: "computed", width: 120, format: fmtPlain, compute: (r) => r.igst_amount },
+    { key: "total_price", header: "Total Price", type: "computed", width: 140, format: fmtPlain, compute: (r) => r.total_price, cellClass: "font-semibold" },
+  ], []);
 
   return (
     <div className="flex flex-col h-full">
@@ -400,7 +506,7 @@ export function InventoryView() {
         }
       />
 
-      <Tabs value={tab} onValueChange={(v) => { setTab(v); if (v === "list") load(); }} className="flex-1 min-h-0 flex flex-col">
+      <Tabs value={tab} onValueChange={(v) => { setTab(v); if (v === "list" || v === "items") load(); }} className="flex-1 min-h-0 flex flex-col">
         <div className="px-6 pt-3 border-b bg-card flex-shrink-0">
           <TabsList className="bg-transparent gap-1">
             <TabsTrigger value="register" className="text-[13px]"><PackagePlus size={14} className="mr-1.5" /> Register item</TabsTrigger>
@@ -408,20 +514,24 @@ export function InventoryView() {
               Registered items
               <span className="ml-1.5 text-[11px] text-muted-foreground font-mono tabular-nums">{savedRows.length}</span>
             </TabsTrigger>
+            <TabsTrigger value="items" className="text-[13px]">
+              Item list
+              <span className="ml-1.5 text-[11px] text-muted-foreground font-mono tabular-nums">{itemAggRows.length}</span>
+            </TabsTrigger>
           </TabsList>
         </div>
 
         <TabsContent value="register" className="flex-1 min-h-0 m-0 flex flex-col">
           <div className="px-6 py-2 border-b bg-card flex items-center gap-3 flex-shrink-0">
             <span className="text-[12px] text-muted-foreground">
-              Fill a row to register an inventory vendor/item — it saves once Vendor Name, Head and Sub Head are set; Price & Total Price compute automatically. It then becomes selectable in New Payment Requisition.
+              Fill a row to register an inventory vendor/item — click <strong>Save all</strong> to register it (requires Vendor Name, Head and Sub Head); Price &amp; Total Price compute automatically. Saved items become selectable in New Payment Requisition.
             </span>
             <Button variant="outline" size="sm" className="ml-auto" onClick={addDraftRows}>
               <Plus size={14} /> Add rows
             </Button>
           </div>
           <div className="flex-1 min-h-0">
-            <EditableSheet<InvRow> columns={columns} rows={draftRows} rowKey={(r) => r._key} onCellChange={onCellChange} storageKey="inventory-register" />
+            <EditableSheet<InvRow> columns={columns} rows={draftRows} rowKey={(r) => r._key} onCellChange={onCellChange} storageKey="inventory-register-v2" />
           </div>
         </TabsContent>
 
@@ -436,7 +546,22 @@ export function InventoryView() {
               </Button>
             </div>
           ) : (
-            <EditableSheet<InvRow> columns={columns} rows={savedRows} rowKey={(r) => r._key} onCellChange={onCellChange} storageKey="inventory-list" />
+            <EditableSheet<InvRow> columns={columns} rows={savedRows} rowKey={(r) => r._key} onCellChange={onCellChange} storageKey="inventory-list-v2" />
+          )}
+        </TabsContent>
+
+        <TabsContent value="items" className="flex-1 min-h-0 m-0">
+          {loading ? (
+            <div className="flex items-center justify-center h-40 text-muted-foreground text-[13px]">Loading…</div>
+          ) : itemAggRows.length === 0 ? (
+            <div className="flex flex-col items-center justify-center h-48 gap-2 text-muted-foreground">
+              <p className="text-sm">No items yet — register an item with a Unit / Description to see it here.</p>
+              <Button variant="outline" size="sm" onClick={() => setTab("register")}>
+                <PackagePlus size={14} /> Register your first item
+              </Button>
+            </div>
+          ) : (
+            <EditableSheet<ItemAgg> columns={itemColumns} rows={itemAggRows} rowKey={(r) => r._key} onCellChange={() => {}} storageKey="inventory-items" />
           )}
         </TabsContent>
       </Tabs>

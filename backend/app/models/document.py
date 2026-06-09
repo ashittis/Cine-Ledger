@@ -11,6 +11,8 @@ class DocumentType(str, PyEnum):
     AADHAR_GST_COPY = "aadhar_gst_copy"
     AGREEMENT_COPY = "agreement_copy"
     CANCELLED_CHEQUE = "cancelled_cheque"
+    PAN_CARD = "pan_card"
+    GST_CERTIFICATE = "gst_certificate"
     OTHER = "other"
 
 

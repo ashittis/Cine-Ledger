@@ -15,11 +15,15 @@ import { Dialog, DialogContent, DialogTitle } from "@/app/components/ui/dialog";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/app/components/ui/tabs";
 import { Button } from "@/app/components/ui/button";
 import { toast } from "sonner";
-import { Plus, Save, Trash2, Upload, Loader2, FileText, X, UserPlus } from "lucide-react";
+import { Plus, Save, Trash2, Upload, Loader2, FileText, X, UserPlus, Clock } from "lucide-react";
 
 const num = (v: unknown) => (v === null || v === undefined || v === "" ? 0 : Number(v) || 0);
 
 const LINK_OPTIONS = ["Linked", "Not Linked"];
+
+// Document slots a vendor row can hold. Files chosen on a draft row (no id yet)
+// are queued by `${rowKey}:${docType}` and flushed once the row is saved.
+const VENDOR_DOC_TYPES = ["cancelled_cheque", "pan_card", "gst_certificate", "aadhar_gst_copy", "agreement_copy"] as const;
 
 interface VendorDoc { id: string; doc_type: string; file_name: string }
 
@@ -39,6 +43,7 @@ interface BudgetLineApi {
   contact_number?: string;
   email?: string;
   hsn_code?: string;
+  aadhar_number?: string;
   documents?: VendorDoc[];
 }
 
@@ -58,6 +63,7 @@ interface VendorRow {
   contact_number: string;
   email: string;
   hsn_code: string;
+  aadhar_number: string;
   documents: VendorDoc[];
 }
 
@@ -79,6 +85,7 @@ const fromLine = (l: BudgetLineApi): VendorRow => ({
   contact_number: l.contact_number || "",
   email: l.email || "",
   hsn_code: l.hsn_code || "",
+  aadhar_number: l.aadhar_number || "",
   documents: Array.isArray(l.documents) ? l.documents : [],
 });
 
@@ -88,7 +95,7 @@ const blankRow = (): VendorRow => ({
   budgeted_amount: null,
   bank_account_name: "", bank_account_number: "", ifsc_code: "",
   pan_number: "", gst_number: "", pan_aadhar_link_status: "",
-  contact_number: "", email: "", hsn_code: "",
+  contact_number: "", email: "", hsn_code: "", aadhar_number: "",
   documents: [],
 });
 
@@ -109,6 +116,7 @@ const buildBody = (r: VendorRow): Record<string, unknown> => ({
   contact_number: r.contact_number,
   email: r.email,
   hsn_code: r.hsn_code,
+  aadhar_number: r.aadhar_number,
 });
 
 const canCreate = (r: VendorRow) =>
@@ -128,6 +136,10 @@ export function VendorRegistrationPage() {
   const [savingList, setSavingList] = useState(false);
   const [viewDocId, setViewDocId] = useState<string | null>(null);
   const [busyDoc, setBusyDoc] = useState<Set<string>>(new Set());
+  // Files chosen on an unsaved draft row — held (keyed `${rowKey}:${docType}`)
+  // until the row auto-creates and gets an id, then flushed to the upload API.
+  const queuedDocs = useRef<Map<string, File>>(new Map());
+  const [queuedTick, setQueuedTick] = useState(0);
 
   const draftRef = useRef<VendorRow[]>(draftRows);
   const savedRef = useRef<VendorRow[]>(savedRows);
@@ -172,6 +184,26 @@ export function VendorRegistrationPage() {
       try {
         const out = await api.post<BudgetLineApi>(`/projects/${projectId}/budget-lines`, buildBody(r));
         setDraftRows((prev) => prev.map((x) => (x._key === rowKey ? { ...x, id: out.id } : x)));
+        // Flush any documents the user queued before the row had an id.
+        for (const docType of VENDOR_DOC_TYPES) {
+          const qkey = `${rowKey}:${docType}`;
+          const file = queuedDocs.current.get(qkey);
+          if (!file) continue;
+          queuedDocs.current.delete(qkey);
+          setQueuedTick((t) => t + 1);
+          setBusyDoc((s) => new Set(s).add(qkey));
+          try {
+            const fd = new FormData();
+            fd.append("file", file);
+            fd.append("doc_type", docType);
+            const created = await api.upload<VendorDoc>(`/budget-lines/${out.id}/documents`, fd);
+            patchRow(rowKey, (x) => ({ ...x, documents: [...x.documents.filter((d) => d.doc_type !== docType), created] }));
+          } catch (err) {
+            toast.error(err instanceof Error ? err.message : "Document upload failed");
+          } finally {
+            setBusyDoc((s) => { const n = new Set(s); n.delete(qkey); return n; });
+          }
+        }
       } finally {
         creating.current.delete(rowKey);
       }
@@ -279,8 +311,31 @@ export function VendorRegistrationPage() {
         </span>
       );
     }
+    // Draft row without an id yet: let the user pick a file now; it is queued
+    // and uploaded automatically once the row saves and gets an id.
     if (!row.id) {
-      return <span className="text-[11px] text-muted-foreground/60">Fill name/head/sub</span>;
+      const queued = queuedDocs.current.get(busyKey);
+      if (queued) {
+        return (
+          <span className="inline-flex items-center gap-1.5 max-w-[150px]">
+            <span className="truncate text-[12px] text-amber-700" title={`${queued.name} — uploads when the vendor saves`}>
+              <Clock size={11} className="inline mr-1 -mt-0.5" />{queued.name}
+            </span>
+            <button type="button" title="Remove"
+              onClick={() => { queuedDocs.current.delete(busyKey); setQueuedTick((t) => t + 1); }}
+              className="text-muted-foreground hover:text-destructive">
+              <X size={12} />
+            </button>
+          </span>
+        );
+      }
+      return (
+        <label className="inline-flex items-center gap-1 text-[12px] text-primary cursor-pointer hover:underline">
+          <Upload size={12} /> Upload
+          <input type="file" accept="image/*,.pdf,.doc,.docx" className="hidden"
+            onChange={(e) => { const f = e.target.files?.[0]; if (f) { queuedDocs.current.set(busyKey, f); setQueuedTick((t) => t + 1); } e.target.value = ""; }} />
+        </label>
+      );
     }
     return (
       <label className="inline-flex items-center gap-1 text-[12px] text-primary cursor-pointer hover:underline">
@@ -289,7 +344,7 @@ export function VendorRegistrationPage() {
           onChange={(e) => { const f = e.target.files?.[0]; if (f) void uploadDoc(row, docType, f); e.target.value = ""; }} />
       </label>
     );
-  }, [busyDoc, deleteDoc, uploadDoc]);
+  }, [busyDoc, deleteDoc, uploadDoc, queuedTick]);
 
   const columns = useMemo<SheetColumn<VendorRow>[]>(() => [
     { key: "particular_name", header: "Vendor Name", type: "text", width: 220,
@@ -318,8 +373,12 @@ export function VendorRegistrationPage() {
     { key: "_cancelled_cheque", header: "Cancelled Cheque", type: "action", width: 160,
       render: (r) => renderDocCell(r, "cancelled_cheque") },
     { key: "pan_number", header: "PAN Number", type: "text", width: 150 },
+    { key: "_pan_card", header: "PAN Card Upload", type: "action", width: 160,
+      render: (r) => renderDocCell(r, "pan_card") },
     { key: "gst_number", header: "GST Number", type: "text", width: 180 },
-    { key: "hsn_code", header: "HSN Code", type: "text", width: 140 },
+    { key: "_gst_certificate", header: "GST Upload", type: "action", width: 160,
+      render: (r) => renderDocCell(r, "gst_certificate") },
+    { key: "aadhar_number", header: "Aadhar Number", type: "text", width: 160 },
     { key: "_aadhar_gst_copy", header: "Aadhar/GST Copy", type: "action", width: 160,
       render: (r) => renderDocCell(r, "aadhar_gst_copy") },
     { key: "_agreement_copy", header: "Agreement Copy", type: "action", width: 160,
@@ -328,6 +387,7 @@ export function VendorRegistrationPage() {
       placeholder: "Select…", options: () => LINK_OPTIONS },
     { key: "contact_number", header: "Contact Number", type: "text", width: 170 },
     { key: "email", header: "Email", type: "text", width: 220 },
+    { key: "hsn_code", header: "HSN Code", type: "text", width: 140 },
     { key: "_actions", header: "", type: "action", width: 48,
       render: (r) => (
         <button onClick={() => onDeleteRow(r)} title="Delete vendor"
@@ -364,7 +424,7 @@ export function VendorRegistrationPage() {
         <TabsContent value="register" className="flex-1 min-h-0 m-0 flex flex-col">
           <div className="px-6 py-2 border-b bg-card flex items-center gap-3 flex-shrink-0">
             <span className="text-[12px] text-muted-foreground">
-              Fill a row to register a vendor — it saves automatically once Vendor Name, Head and Sub Head are set, then you can upload its documents.
+              Fill a row to register a vendor — it saves automatically once Vendor Name, Head and Sub Head are set. You can attach documents (cancelled cheque, PAN card, GST, Aadhar/GST copy, agreement) right away; they upload as soon as the vendor saves.
             </span>
             <Button variant="outline" size="sm" className="ml-auto" onClick={addDraftRows}>
               <Plus size={14} /> Add rows
@@ -376,7 +436,7 @@ export function VendorRegistrationPage() {
               rows={draftRows}
               rowKey={(r) => r._key}
               onCellChange={onCellChange}
-              storageKey="vendor-registration-new"
+              storageKey="vendor-registration-new-v2"
             />
           </div>
         </TabsContent>
@@ -398,7 +458,7 @@ export function VendorRegistrationPage() {
               rows={savedRows}
               rowKey={(r) => r._key}
               onCellChange={onCellChange}
-              storageKey="vendor-registration-v2"
+              storageKey="vendor-registration-v3"
             />
           )}
         </TabsContent>
