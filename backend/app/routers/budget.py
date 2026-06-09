@@ -16,7 +16,7 @@ from app.models.project import Project
 from app.models.audit_log import AuditLog
 from app.dependencies.access import assert_project_access
 from app.services.realtime_bus import RealtimeBus
-from app.services.entry_math import entry_spend_amount_expr
+from app.services.entry_math import entry_spend_amount_expr, entry_paid_base_amount_expr
 from app.constants.expense_taxonomy import HEADS, SUBHEADS, is_valid_head, is_valid_pair
 from app.services.taxonomy_service import merged_pair_valid
 from app.schemas.budget import (
@@ -54,6 +54,23 @@ async def _paid_map(db: AsyncSession, project_id: str) -> dict[str, Decimal]:
         select(
             Entry.budget_line_id,
             func.coalesce(func.sum(entry_spend_amount_expr()), 0),
+        )
+        .where(Entry.project_id == project_id)
+        .where(Entry.budget_line_id.is_not(None))
+        .where(Entry.deleted_at.is_(None))
+        .group_by(Entry.budget_line_id)
+    )).all()
+    return {r[0]: Decimal(r[1]) for r in rows}
+
+
+async def _paid_base_map(db: AsyncSession, project_id: str) -> dict[str, Decimal]:
+    """{budget_line_id: Σ amount_to_be_paid} (base only, excluding GST/TDS) for
+    entries in a PAID PR. Feeds the New-PR "Advanced / Paid Till Date" auto-fill.
+    """
+    rows = (await db.execute(
+        select(
+            Entry.budget_line_id,
+            func.coalesce(func.sum(entry_paid_base_amount_expr()), 0),
         )
         .where(Entry.project_id == project_id)
         .where(Entry.budget_line_id.is_not(None))
@@ -143,7 +160,8 @@ async def _count_map(db: AsyncSession, project_id: str) -> dict[str, int]:
     return {r[0]: int(r[1]) for r in rows}
 
 
-def _to_out(line: BudgetLine, paid: Decimal, count: int, float_spend: Decimal = _Z) -> BudgetLineOut:
+def _to_out(line: BudgetLine, paid: Decimal, count: int, float_spend: Decimal = _Z,
+            paid_base: Decimal = _Z) -> BudgetLineOut:
     # `documents` is only eager-loaded by list_budget_lines (selectinload). On
     # the create/update paths the relationship is unloaded — default it to []
     # in the instance dict so model_validate doesn't trigger an async lazy-load.
@@ -151,6 +169,7 @@ def _to_out(line: BudgetLine, paid: Decimal, count: int, float_spend: Decimal = 
         line.__dict__["documents"] = []
     o = BudgetLineOut.model_validate(line)
     o.paid_amount = paid
+    o.paid_base_amount = paid_base
     o.float_spend_amount = float_spend
     o.balance = (line.budgeted_amount or _Z) - paid
     o.entry_count = count
@@ -188,10 +207,12 @@ async def list_budget_lines(
     q = q.order_by(BudgetLine.head_of_expense, BudgetLine.sub_head_of_expense, BudgetLine.particular_name)
     lines = (await db.execute(q)).scalars().all()
     paid = await _paid_map(db, project_id)
+    paid_base = await _paid_base_map(db, project_id)
     counts = await _count_map(db, project_id)
     float_spends = await _float_spend_map(db, project_id)
     return [
-        _to_out(l, paid.get(l.id, _Z), counts.get(l.id, 0), float_spends.get(l.id, _Z))
+        _to_out(l, paid.get(l.id, _Z), counts.get(l.id, 0), float_spends.get(l.id, _Z),
+                paid_base=paid_base.get(l.id, _Z))
         for l in lines
     ]
 
@@ -417,8 +438,9 @@ async def update_budget_line(
     await db.commit()
     await db.refresh(line)
     paid = (await _paid_map(db, line.project_id)).get(line.id, _Z)
+    paid_base = (await _paid_base_map(db, line.project_id)).get(line.id, _Z)
     counts = (await _count_map(db, line.project_id)).get(line.id, 0)
-    out = _to_out(line, paid, counts)
+    out = _to_out(line, paid, counts, paid_base=paid_base)
     await RealtimeBus.publish(
         f"project:{line.project_id}:budget-lines",
         {"type": "updated", "client_id": x_client_id, "row": out.model_dump(mode="json")},

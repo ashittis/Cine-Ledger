@@ -48,6 +48,27 @@ def entry_spend_amount_expr() -> ColumnElement[Decimal]:
     )
 
 
+def entry_paid_base_amount_expr() -> ColumnElement[Decimal]:
+    """Like `entry_spend_amount_expr()` but the BASE amount only — just
+    `amount_to_be_paid`, EXCLUDING GST and TDS. Same PAID-PR gate.
+
+    Used for the New-PR "Advanced / Paid Till Date" auto-fill, which must show
+    how much principal has been paid to a vendor so far without the tax legs of
+    prior bills inflating it."""
+    pr_paid = (
+        select(1)
+        .where(PaymentRequisition.id == Entry.payment_req_id)
+        .where(PaymentRequisition.status == PRStatus.PAID)
+        .correlate(Entry)
+        .exists()
+    )
+    return case(
+        (Entry.is_advance_breakdown.is_(True), Decimal(0)),
+        (pr_paid, Entry.amount_to_be_paid),
+        else_=Decimal(0),
+    )
+
+
 def entry_spend_amount(entry: Entry) -> Decimal:
     """Python equivalent of entry_spend_amount_expr() for in-memory rows.
     Returns 0 unless this entry is a line item of a PAID PR.

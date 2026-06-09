@@ -646,8 +646,11 @@ async def create_entry(
 
     data = body.model_dump()
     # Register-only: a normal PR line must reference a registered vendor
-    # (budget line). Advance-breakdown rows are exempt (no vendor).
-    if not data.get("budget_line_id") and not data.get("is_advance_breakdown"):
+    # (budget line). Advance-breakdown rows and Cash Ledger spends (marked with
+    # extra.cash_spend by the Add-Cash-Spent dialog) are exempt — they have no
+    # vendor by design.
+    if (not data.get("budget_line_id") and not data.get("is_advance_breakdown")
+            and not (data.get("extra") or {}).get("cash_spend")):
         raise HTTPException(status_code=400, detail="Select a registered vendor before saving this entry")
     await _resolve_budget_line(db, project_id, data)
     entry = await entry_service.create_entry(db, project_id, data, current_user)

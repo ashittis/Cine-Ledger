@@ -162,6 +162,9 @@ export interface BudgetLine {
   bank_account_number: string;
   ifsc_code: string;
   paid_amount: number;
+  /** Σ amount_to_be_paid (base only, excluding GST/TDS) across this line's
+   * PAID-PR entries. Used to seed the New-PR "Advanced / Paid Till Date". */
+  paid_base_amount?: number;
   /** Σ of Cash Ledger spends (non-PR CASH-mode entries) the Accountant
    * tagged to this budget line. Informational only — does NOT count toward
    * `paid_amount` or `balance`. Surfaced in the Budget Breakdown "Float

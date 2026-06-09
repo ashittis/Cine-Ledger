@@ -197,8 +197,8 @@ export function CashLedger({ role, readOnly = false }: Props) {
                 </Button>
                 <Button size="sm" variant="outline" className="gap-1.5"
                   onClick={() => setSpendOpen(true)}
-                  title="Log a cash spend from your float (informational — doesn't reduce movie budget)">
-                  <Receipt size={13} strokeWidth={1.5} /> Add Cash Spend
+                  title="Log a cash spent from your float (informational — doesn't reduce movie budget)">
+                  <Receipt size={13} strokeWidth={1.5} /> Add Cash Spent
                 </Button>
                 <Button size="sm" variant="outline" className="gap-1.5"
                   onClick={() => setRequestOpen(true)}>

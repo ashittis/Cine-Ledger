@@ -292,9 +292,10 @@ export function SpreadsheetEntryGrid({
           sub_head_of_expense: line.sub_head_of_expense,
           budget_line_id: line.id,
           budget_allocated: Number((line as any).budgeted_amount ?? 0),
-          // Auto: cumulative amount already paid to this vendor (Σ from PRs that
-          // reached PAID). 0 until the first PR is paid; read-only in the sheet.
-          advance_paid: Number(line.paid_amount ?? 0),
+          // Auto: cumulative BASE amount already paid to this vendor (Σ
+          // amount_to_be_paid from PRs that reached PAID, excluding GST/TDS).
+          // 0 until the first PR is paid; read-only in the sheet.
+          advance_paid: Number(line.paid_base_amount ?? 0),
           vendor_name: r.vendor_name || line.vendor_name || "",
           pan_number: r.pan_number || line.pan_number || "",
           gst_number: r.gst_number || line.gst_number || "",
@@ -599,7 +600,7 @@ export function SpreadsheetEntryGrid({
     // defaults to the Party/Particular name; the user edits the real vendor later
     // via the entry-detail drawer if a different one is wanted. The DB column
     // stays NOT NULL so the placeholder keeps the backend constraint satisfied.
-    { key: "description", header: "Description", type: "text", width: 220, placeholder: "Type…" },
+    { key: "description", header: "Description", type: "text", width: 440, placeholder: "Type…" },
     // Budget — editable. Seeded from the linked budget line's amount when a
     // Party Name is picked (applyParticular), but overwritable; on Save the
     // typed value is pushed back to the budget line's budgeted_amount.
@@ -1175,7 +1176,7 @@ export function SpreadsheetEntryGrid({
         rows={rows}
         rowKey={(r) => r._key}
         onCellChange={onCellChange}
-        storageKey="expense-spreadsheet-v5"
+        storageKey="expense-spreadsheet-v6"
         rowsReorderable
         onRowsReorder={setRows}
       />

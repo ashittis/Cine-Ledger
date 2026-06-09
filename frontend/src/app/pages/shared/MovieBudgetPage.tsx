@@ -631,7 +631,7 @@ export function MovieBudgetPage() {
     { key: "bank_account_name", header: "Beneficiary", type: "text", width: 170 },
     { key: "bank_account_number", header: "Account No.", type: "text", width: 160 },
     { key: "ifsc_code", header: "IFSC", type: "text", width: 140 },
-    { key: "description", header: "Description / Notes", type: "text", width: 260, placeholder: "Remarks…" },
+    { key: "description", header: "Description / Notes", type: "text", width: 440, placeholder: "Remarks…" },
     ...extraSheetCols,
     {
       key: "_actions", header: "", type: "action", width: 64,
@@ -781,7 +781,7 @@ export function MovieBudgetPage() {
                   rowKey={(r) => r._key}
                   onCellChange={onCellChange}
                   sectionOf={(r) => r.head_of_expense || "—"}
-                  storageKey="tmb-flat"
+                  storageKey="tmb-flat-v2"
                 />
               </div>
             )}

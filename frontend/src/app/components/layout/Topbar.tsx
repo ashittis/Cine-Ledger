@@ -91,10 +91,11 @@ export function Topbar() {
   const [pwOpen, setPwOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
 
-  // ⌘K / Ctrl+K global shortcut to open search.
+  // ⌘F / Ctrl+F global shortcut to open search. preventDefault is essential
+  // here — it overrides the browser's native Find.
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f") {
         e.preventDefault();
         setSearchOpen(true);
       }
@@ -186,7 +187,7 @@ export function Topbar() {
             <Search size={13} strokeWidth={1.5} />
             <span>Search…</span>
             <kbd className="ml-3 text-[10px] font-mono px-1 h-4 rounded bg-secondary text-muted-foreground border border-border flex items-center">
-              ⌘K
+              ⌘F
             </kbd>
           </button>
 

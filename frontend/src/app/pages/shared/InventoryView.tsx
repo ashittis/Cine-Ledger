@@ -84,6 +84,7 @@ interface ItemAgg {
   igst_rate: number;
   igst_amount: number;
   total_price: number;
+  note: string;        // joined remarks across the item's purchases
 }
 
 let _seq = 1;
@@ -131,6 +132,10 @@ const totalPriceOf = (r: InvRow) => {
 // Item identity for unit aggregation: trimmed, case-insensitive Unit / Description.
 const unitKey = (s: string) => s.trim().toLowerCase();
 
+// Document slots an inventory row can hold. Files chosen on a draft row (no id
+// yet) are queued by `${rowKey}:${docType}` and flushed once the row is saved.
+const INVENTORY_DOC_TYPES = ["pan_card", "aadhar_gst_copy"] as const;
+
 const buildBody = (r: InvRow): Record<string, unknown> => ({
   kind: "inventory",
   head_of_expense: r.head_of_expense,
@@ -169,9 +174,9 @@ export function InventoryView() {
   const [savingList, setSavingList] = useState(false);
   const [viewDocId, setViewDocId] = useState<string | null>(null);
   const [busyDoc, setBusyDoc] = useState<Set<string>>(new Set());
-  // Aadhar/GST files chosen on an unsaved draft row — held until the row
-  // auto-creates (gets an id), then flushed to the upload endpoint.
-  const queuedDocs = useRef<Map<number, File>>(new Map());
+  // Files chosen on an unsaved draft row — held (keyed `${rowKey}:${docType}`)
+  // until the row auto-creates (gets an id), then flushed to the upload endpoint.
+  const queuedDocs = useRef<Map<string, File>>(new Map());
   const [queuedTick, setQueuedTick] = useState(0);
 
   const draftRef = useRef<InvRow[]>(draftRows);
@@ -214,6 +219,7 @@ export function InventoryView() {
   // Merge all purchases of the same item into one read-only row for the Item List.
   const itemAggRows = useMemo<ItemAgg[]>(() => {
     const groups = new Map<string, ItemAgg>();
+    const notes = new Map<string, Set<string>>(); // distinct remarks per item
     let key = 1;
     for (const r of savedRows) {
       const k = unitKey(r.unit);
@@ -223,9 +229,10 @@ export function InventoryView() {
         g = {
           _key: key++, unit: r.unit.trim(), units: 0, rate: 0, price: 0,
           cgst_rate: 0, cgst_amount: 0, sgst_rate: 0, sgst_amount: 0,
-          igst_rate: 0, igst_amount: 0, total_price: 0,
+          igst_rate: 0, igst_amount: 0, total_price: 0, note: "",
         };
         groups.set(k, g);
+        notes.set(k, new Set());
       }
       g.units += num(r.no_of_units);
       g.price = round2(g.price + priceOf(r));
@@ -233,13 +240,15 @@ export function InventoryView() {
       g.sgst_amount = round2(g.sgst_amount + sgstAmtOf(r));
       g.igst_amount = round2(g.igst_amount + igstAmtOf(r));
       g.total_price = round2(g.total_price + totalPriceOf(r));
+      if (r.note.trim()) notes.get(k)!.add(r.note.trim());
     }
     // Derive blended rate / percentages so each row stays internally consistent.
-    for (const g of groups.values()) {
+    for (const [k, g] of groups) {
       g.rate = g.units ? round2(g.price / g.units) : 0;
       g.cgst_rate = g.price ? round2(g.cgst_amount / g.price * 100) : 0;
       g.sgst_rate = g.price ? round2(g.sgst_amount / g.price * 100) : 0;
       g.igst_rate = g.price ? round2(g.igst_amount / g.price * 100) : 0;
+      g.note = Array.from(notes.get(k) ?? []).join("; ");
     }
     return Array.from(groups.values());
   }, [savedRows]);
@@ -262,23 +271,24 @@ export function InventoryView() {
       try {
         const out = await api.post<BudgetLineApi>(`/projects/${projectId}/budget-lines`, buildBody(r));
         setDraftRows((prev) => prev.map((x) => (x._key === rowKey ? { ...x, id: out.id } : x)));
-        // Flush an Aadhar/GST copy the user queued before the row had an id.
-        const queued = queuedDocs.current.get(rowKey);
-        if (queued) {
-          queuedDocs.current.delete(rowKey);
+        // Flush any documents the user queued before the row had an id.
+        for (const docType of INVENTORY_DOC_TYPES) {
+          const qkey = `${rowKey}:${docType}`;
+          const queued = queuedDocs.current.get(qkey);
+          if (!queued) continue;
+          queuedDocs.current.delete(qkey);
           setQueuedTick((t) => t + 1);
-          const busyKey = `${rowKey}:aadhar_gst_copy`;
-          setBusyDoc((s) => new Set(s).add(busyKey));
+          setBusyDoc((s) => new Set(s).add(qkey));
           try {
             const fd = new FormData();
             fd.append("file", queued);
-            fd.append("doc_type", "aadhar_gst_copy");
+            fd.append("doc_type", docType);
             const created = await api.upload<VendorDoc>(`/budget-lines/${out.id}/documents`, fd);
-            patchRow(rowKey, (x) => ({ ...x, documents: [...x.documents.filter((d) => d.doc_type !== "aadhar_gst_copy"), created] }));
+            patchRow(rowKey, (x) => ({ ...x, documents: [...x.documents.filter((d) => d.doc_type !== docType), created] }));
           } catch (err) {
-            toast.error(err instanceof Error ? err.message : "Aadhar/GST copy upload failed");
+            toast.error(err instanceof Error ? err.message : "Document upload failed");
           } finally {
-            setBusyDoc((s) => { const n = new Set(s); n.delete(busyKey); return n; });
+            setBusyDoc((s) => { const n = new Set(s); n.delete(qkey); return n; });
           }
         }
       } finally {
@@ -351,20 +361,20 @@ export function InventoryView() {
     }
   };
 
-  // ── Aadhar/GST copy upload/view/delete (needs a saved row id) ─────────────
-  const uploadDoc = useCallback(async (row: InvRow, file: File) => {
+  // ── Document upload/view/delete (needs a saved row id) ────────────────────
+  const uploadDoc = useCallback(async (row: InvRow, docType: string, file: File) => {
     if (!row.id) {
       toast.message("Fill Vendor Name, Head and Sub Head, then click Save all — the copy uploads with the item.");
       return;
     }
-    const busyKey = `${row._key}:aadhar_gst_copy`;
+    const busyKey = `${row._key}:${docType}`;
     setBusyDoc((s) => new Set(s).add(busyKey));
     try {
       const fd = new FormData();
       fd.append("file", file);
-      fd.append("doc_type", "aadhar_gst_copy");
+      fd.append("doc_type", docType);
       const created = await api.upload<VendorDoc>(`/budget-lines/${row.id}/documents`, fd);
-      patchRow(row._key, (r) => ({ ...r, documents: [...r.documents.filter((d) => d.doc_type !== "aadhar_gst_copy"), created] }));
+      patchRow(row._key, (r) => ({ ...r, documents: [...r.documents.filter((d) => d.doc_type !== docType), created] }));
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Upload failed");
     } finally {
@@ -381,9 +391,9 @@ export function InventoryView() {
     }
   }, []);
 
-  const renderDocCell = useCallback((row: InvRow) => {
-    const doc = row.documents.find((d) => d.doc_type === "aadhar_gst_copy");
-    const busyKey = `${row._key}:aadhar_gst_copy`;
+  const renderDocCell = useCallback((row: InvRow, docType: string) => {
+    const doc = row.documents.find((d) => d.doc_type === docType);
+    const busyKey = `${row._key}:${docType}`;
     if (busyDoc.has(busyKey)) {
       return <span className="inline-flex items-center gap-1 text-[12px] text-muted-foreground"><Loader2 size={12} className="animate-spin" /> Uploading…</span>;
     }
@@ -404,7 +414,7 @@ export function InventoryView() {
     // Draft row without an id yet: let the user pick a file now; it is queued
     // and uploaded once the row is saved (via "Save all") and gets an id.
     if (!row.id) {
-      const queued = queuedDocs.current.get(row._key);
+      const queued = queuedDocs.current.get(busyKey);
       if (queued) {
         return (
           <span className="inline-flex items-center gap-1.5 max-w-[190px]">
@@ -412,7 +422,7 @@ export function InventoryView() {
               <Clock size={11} className="inline mr-1 -mt-0.5" />{queued.name}
             </span>
             <button type="button" title="Remove"
-              onClick={() => { queuedDocs.current.delete(row._key); setQueuedTick((t) => t + 1); }}
+              onClick={() => { queuedDocs.current.delete(busyKey); setQueuedTick((t) => t + 1); }}
               className="text-muted-foreground hover:text-destructive">
               <X size={12} />
             </button>
@@ -423,7 +433,7 @@ export function InventoryView() {
         <label className="inline-flex items-center gap-1 text-[12px] text-primary cursor-pointer hover:underline">
           <Upload size={12} /> Upload
           <input type="file" accept="image/*,.pdf,.doc,.docx" className="hidden"
-            onChange={(e) => { const f = e.target.files?.[0]; if (f) { queuedDocs.current.set(row._key, f); setQueuedTick((t) => t + 1); } e.target.value = ""; }} />
+            onChange={(e) => { const f = e.target.files?.[0]; if (f) { queuedDocs.current.set(busyKey, f); setQueuedTick((t) => t + 1); } e.target.value = ""; }} />
         </label>
       );
     }
@@ -431,7 +441,7 @@ export function InventoryView() {
       <label className="inline-flex items-center gap-1 text-[12px] text-primary cursor-pointer hover:underline">
         <Upload size={12} /> Upload
         <input type="file" accept="image/*,.pdf,.doc,.docx" className="hidden"
-          onChange={(e) => { const f = e.target.files?.[0]; if (f) void uploadDoc(row, f); e.target.value = ""; }} />
+          onChange={(e) => { const f = e.target.files?.[0]; if (f) void uploadDoc(row, docType, f); e.target.value = ""; }} />
       </label>
     );
   }, [busyDoc, deleteDoc, uploadDoc, queuedTick]);
@@ -451,7 +461,7 @@ export function InventoryView() {
           placeholder={row.head_of_expense ? "Select sub-head…" : "Pick head first"} addLabel="sub head" disabled={!row.head_of_expense} />
       ) },
     { key: "budgeted_amount", header: "Budget", type: "number", width: 130, placeholder: "0" },
-    { key: "unit", header: "Unit / Description", type: "text", width: 190, placeholder: "e.g. pieces / metres" },
+    { key: "unit", header: "Unit / Description", type: "text", width: 440, placeholder: "e.g. pieces / metres" },
     { key: "no_of_units", header: "No. of Units", type: "number", width: 120, placeholder: "0" },
     { key: "total_units", header: "Total Units", type: "computed", width: 110, format: fmtPlain, compute: (r) => unitTotals.get(unitKey(r.unit)) ?? 0, cellClass: "font-semibold" },
     { key: "rate", header: "Rate of Unit", type: "number", width: 130, placeholder: "0" },
@@ -468,7 +478,8 @@ export function InventoryView() {
     { key: "bank_account_number", header: "Beneficiary Account Number", type: "text", width: 220 },
     { key: "ifsc_code", header: "Beneficiary IFSC Code", type: "text", width: 180 },
     { key: "pan_number", header: "PAN Number", type: "text", width: 150 },
-    { key: "_aadhar_gst_copy", header: "Aadhar / GST Certificate Copy", type: "action", width: 210, render: (r) => renderDocCell(r) },
+    { key: "_pan_card", header: "PAN Card Upload", type: "action", width: 170, render: (r) => renderDocCell(r, "pan_card") },
+    { key: "_aadhar_gst_copy", header: "GST Certificate Copy", type: "action", width: 200, render: (r) => renderDocCell(r, "aadhar_gst_copy") },
     { key: "_actions", header: "", type: "action", width: 48,
       render: (r) => (
         <button onClick={() => onDeleteRow(r)} title="Delete item"
@@ -480,8 +491,7 @@ export function InventoryView() {
 
   // Read-only column set for the Item List tab (merged, item-centric view).
   const itemColumns = useMemo<SheetColumn<ItemAgg>[]>(() => [
-    { key: "unit", header: "Unit / Description", type: "text", width: 220, locked: () => true, cellClass: "font-semibold" },
-    { key: "no_of_units", header: "No. of Units", type: "computed", width: 120, format: fmtPlain, compute: (r) => r.units },
+    { key: "unit", header: "Unit / Description", type: "text", width: 440, locked: () => true, cellClass: "font-semibold" },
     { key: "total_units", header: "Total Units", type: "computed", width: 110, format: fmtPlain, compute: (r) => r.units, cellClass: "font-semibold" },
     { key: "rate", header: "Rate of Unit", type: "computed", width: 130, format: fmtPlain, compute: (r) => r.rate },
     { key: "price", header: "Price", type: "computed", width: 130, format: fmtPlain, compute: (r) => r.price },
@@ -492,6 +502,7 @@ export function InventoryView() {
     { key: "igst_rate", header: "IGST %", type: "computed", width: 90, format: fmtPlain, compute: (r) => r.igst_rate },
     { key: "igst_amount", header: "IGST Amount", type: "computed", width: 120, format: fmtPlain, compute: (r) => r.igst_amount },
     { key: "total_price", header: "Total Price", type: "computed", width: 140, format: fmtPlain, compute: (r) => r.total_price, cellClass: "font-semibold" },
+    { key: "note", header: "Remarks", type: "text", width: 240, locked: () => true },
   ], []);
 
   return (
@@ -531,7 +542,7 @@ export function InventoryView() {
             </Button>
           </div>
           <div className="flex-1 min-h-0">
-            <EditableSheet<InvRow> columns={columns} rows={draftRows} rowKey={(r) => r._key} onCellChange={onCellChange} storageKey="inventory-register-v2" />
+            <EditableSheet<InvRow> columns={columns} rows={draftRows} rowKey={(r) => r._key} onCellChange={onCellChange} storageKey="inventory-register-v3" />
           </div>
         </TabsContent>
 
@@ -546,7 +557,7 @@ export function InventoryView() {
               </Button>
             </div>
           ) : (
-            <EditableSheet<InvRow> columns={columns} rows={savedRows} rowKey={(r) => r._key} onCellChange={onCellChange} storageKey="inventory-list-v2" />
+            <EditableSheet<InvRow> columns={columns} rows={savedRows} rowKey={(r) => r._key} onCellChange={onCellChange} storageKey="inventory-list-v3" />
           )}
         </TabsContent>
 
@@ -561,7 +572,7 @@ export function InventoryView() {
               </Button>
             </div>
           ) : (
-            <EditableSheet<ItemAgg> columns={itemColumns} rows={itemAggRows} rowKey={(r) => r._key} onCellChange={() => {}} storageKey="inventory-items" />
+            <EditableSheet<ItemAgg> columns={itemColumns} rows={itemAggRows} rowKey={(r) => r._key} onCellChange={() => {}} storageKey="inventory-items-v2" />
           )}
         </TabsContent>
       </Tabs>

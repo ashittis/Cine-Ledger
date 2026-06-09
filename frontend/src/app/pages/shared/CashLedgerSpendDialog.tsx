@@ -10,28 +10,18 @@ import { Button } from "@/app/components/ui/button";
 import { Input } from "@/app/components/ui/input";
 import { Label } from "@/app/components/ui/label";
 import { Textarea } from "@/app/components/ui/textarea";
-import {
-  Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
-} from "@/app/components/ui/select";
 import { TaxonomyDropdown } from "@/app/components/shared/TaxonomyDropdown";
 import { useProjectTaxonomy } from "@/app/hooks/useProjectTaxonomy";
 import { toast } from "sonner";
+import { Upload, FileText, X } from "lucide-react";
 
 interface FormData {
-  vendor_name: string;
+  vendor_name: string;   // Receiver's name
   date: string;
   amount: string;
   head_of_expense: string;
   sub_head_of_expense: string;
-  advance_pr_id: string;
-  note: string;
-}
-
-interface AdvancePR {
-  id: string;
-  pr_no: number;
-  title: string;
-  total_amount: string;
+  note: string;          // Description
 }
 
 interface Props {
@@ -49,51 +39,35 @@ function todayISO(): string {
   return `${y}-${m}-${day}`;
 }
 
+const BLANK: FormData = {
+  vendor_name: "", date: todayISO(), amount: "",
+  head_of_expense: "", sub_head_of_expense: "", note: "",
+};
+
 /**
- * Accountant logs a cash spend from their float — typically a small
- * day-to-day expense paid out of an advance. The created Entry is:
- *   - payment_mode = CASH
- *   - payment_req_id = null  (never bundled into a PR)
- *   - advance_pr_id = <optional traceability link>
+ * Accountant logs a cash spent from their float — a day-to-day expense. The
+ * created Entry is payment_mode=CASH, payment_req_id=null, and carries
+ * extra.cash_spend=true so the backend exempts it from the register-only
+ * (vendor required) rule. Every field here is optional, including both
+ * Proof-of-Payment documents (voucher + bill proof).
  *
- * It drains the Cash Ledger (Plane B) but does NOT reduce the movie
- * budget (Plane A) — see entry_math + cash_math invariants. It does
- * appear in the budget-breakdown view (informational) under the
- * head/sub-head the user picks here.
+ * It drains the Cash Ledger (Plane B) but does NOT reduce the movie budget
+ * (Plane A) — see entry_math + cash_math invariants.
  */
 export function CashLedgerSpendDialog({ open, onClose, projectId, onSaved }: Props) {
   const taxonomy = useProjectTaxonomy(projectId);
   const [loading, setLoading] = useState(false);
-  const [advancePRs, setAdvancePRs] = useState<AdvancePR[]>([]);
-  const {
-    register, handleSubmit, watch, setValue, reset, formState: { errors },
-  } = useForm<FormData>({
-    defaultValues: {
-      vendor_name: "", date: todayISO(), amount: "",
-      head_of_expense: "", sub_head_of_expense: "",
-      advance_pr_id: "", note: "",
-    },
+  const [voucherFile, setVoucherFile] = useState<File | null>(null);
+  const [billProof, setBillProof] = useState<File | null>(null);
+  const { register, handleSubmit, watch, setValue, reset } = useForm<FormData>({
+    defaultValues: BLANK,
   });
 
   const head = watch("head_of_expense");
 
   useEffect(() => {
-    if (open) {
-      reset({
-        vendor_name: "", date: todayISO(), amount: "",
-        head_of_expense: "", sub_head_of_expense: "",
-        advance_pr_id: "", note: "",
-      });
-    }
+    if (open) { reset(BLANK); setVoucherFile(null); setBillProof(null); }
   }, [open, reset]);
-
-  useEffect(() => {
-    if (!open || !projectId) return;
-    const qs = new URLSearchParams({ pr_type: "advance", status: "paid" });
-    api.get<AdvancePR[]>(`/projects/${projectId}/payment-requisitions/queue?${qs}`)
-      .then(setAdvancePRs)
-      .catch(() => setAdvancePRs([]));
-  }, [open, projectId]);
 
   const subHeadOptions = useMemo(
     () => (head ? taxonomy.getSubheads(head) : []),
@@ -101,20 +75,18 @@ export function CashLedgerSpendDialog({ open, onClose, projectId, onSaved }: Pro
   );
 
   const onSubmit = async (data: FormData) => {
-    if (!data.head_of_expense) {
-      toast.error("Select a Head of Expense");
-      return;
-    }
     setLoading(true);
     try {
       const amt = parseFloat(data.amount) || 0;
-      await api.post(`/projects/${projectId}/entries`, {
-        entry_date: data.date,
-        vendor_name: data.vendor_name,
-        category: data.head_of_expense, // category mirrors head for back-compat
-        head_of_expense: data.head_of_expense,
+      const receiver = data.vendor_name.trim();
+      const created = await api.post<{ id: string }>(`/projects/${projectId}/entries`, {
+        entry_date: data.date || todayISO(),
+        // Backend requires these non-blank — fall back so a blank form still saves.
+        vendor_name: receiver || "Cash spent",
+        category: data.head_of_expense || "Cash spent",
+        head_of_expense: data.head_of_expense || null,
         sub_head_of_expense: data.sub_head_of_expense || null,
-        description: data.note || data.vendor_name,
+        description: data.note.trim() || receiver || "Cash spent",
         department: null,
         budget_allocated: 0,
         total_bill_amount: amt,
@@ -129,116 +101,107 @@ export function CashLedgerSpendDialog({ open, onClose, projectId, onSaved }: Pro
         pan_number: "", gst_number: "",
         has_bill_copy: false, has_aadhar_gst_copy: false,
         payment_mode: "cash",
-        // The two flags that anchor this entry on the cash plane only.
         is_advance_breakdown: false,
-        advance_pr_id: data.advance_pr_id || null,
+        // Marks this as a Cash Ledger spend (exempt from the register-only rule).
+        extra: { cash_spend: true },
       });
-      toast.success("Cash spend recorded");
+
+      // Attach Proof-of-Payment documents (both optional). Voucher → "other",
+      // bill proof → "bill_copy" so they occupy distinct slots on the entry.
+      const uploads: Array<[File, string]> = [];
+      if (voucherFile) uploads.push([voucherFile, "other"]);
+      if (billProof) uploads.push([billProof, "bill_copy"]);
+      for (const [file, docType] of uploads) {
+        try {
+          const fd = new FormData();
+          fd.append("file", file);
+          fd.append("doc_type", docType);
+          await api.upload(`/entries/${created.id}/documents`, fd);
+        } catch {
+          toast.error(`Saved, but the ${docType === "bill_copy" ? "bill proof" : "voucher"} upload failed — re-attach it from the entry.`);
+        }
+      }
+
+      toast.success("Cash spent recorded");
       onSaved();
     } catch (err) {
       const e = err as { message?: string };
-      toast.error(e?.message || "Could not save spend");
+      toast.error(e?.message || "Could not save");
     } finally {
       setLoading(false);
     }
   };
 
+  // Optional file-upload field (used for both Proof-of-Payment documents).
+  const uploadField = (label: string, file: File | null, setFile: (f: File | null) => void) => (
+    <div>
+      <Label className="text-[11px]">{label}</Label>
+      {file ? (
+        <div className="flex items-center gap-2 h-9 px-2 rounded-md border border-border bg-secondary/40 text-[12px]">
+          <FileText size={13} className="text-emerald-700 flex-shrink-0" />
+          <span className="truncate flex-1">{file.name}</span>
+          <button type="button" title="Remove" onClick={() => setFile(null)}
+            className="text-muted-foreground hover:text-destructive">
+            <X size={13} />
+          </button>
+        </div>
+      ) : (
+        <label className="flex items-center gap-1.5 h-9 px-2 rounded-md border border-dashed border-border text-[12px] text-primary cursor-pointer hover:bg-secondary/40">
+          <Upload size={13} /> Upload document
+          <input type="file" accept="image/*,.pdf,.doc,.docx" className="hidden"
+            onChange={(e) => { const f = e.target.files?.[0]; if (f) setFile(f); e.target.value = ""; }} />
+        </label>
+      )}
+    </div>
+  );
+
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="max-w-lg">
+      <DialogContent className="w-[75vw] max-w-[75vw] sm:max-w-[75vw] max-h-[90vh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>Add Cash Spend</DialogTitle>
+          <DialogTitle>Add Cash Spent</DialogTitle>
         </DialogHeader>
 
         <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
-          <p className="text-[11.5px] text-muted-foreground leading-snug">
-            Log a cash expense paid from your float. This drains your Cash Ledger
-            and shows in the Budget Breakdown for visibility, but doesn&apos;t reduce
-            the movie budget — the original advance already did.
-          </p>
-
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-3 gap-3">
             <div>
-              <Label className="text-[11px]" htmlFor="vendor_name">
-                Vendor / Particulars <span className="text-danger">*</span>
-              </Label>
+              <Label className="text-[11px]" htmlFor="vendor_name">Receiver&apos;s name</Label>
               <Input
                 id="vendor_name"
                 className="h-9 text-[12px]"
-                placeholder="e.g. Tea & snacks"
-                {...register("vendor_name", { required: true })}
+                placeholder="e.g. Tea & snacks vendor"
+                {...register("vendor_name")}
               />
-              {errors.vendor_name && (
-                <p className="text-danger text-[11px] mt-1">Required.</p>
-              )}
             </div>
             <div>
               <Label className="text-[11px]" htmlFor="date">Date</Label>
-              <Input
-                id="date"
-                type="date"
-                className="h-9 text-[12px]"
-                {...register("date", { required: true })}
-              />
+              <Input id="date" type="date" className="h-9 text-[12px]" {...register("date")} />
             </div>
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
             <div>
-              <Label className="text-[11px]" htmlFor="amount">
-                Amount (₹) <span className="text-danger">*</span>
-              </Label>
+              <Label className="text-[11px]" htmlFor="amount">Amount (₹)</Label>
               <Input
                 id="amount"
                 type="number"
                 step="0.01"
-                min="0.01"
                 className="h-9 text-[12px]"
                 placeholder="e.g. 500"
-                {...register("amount", { required: true, min: 0.01 })}
+                {...register("amount")}
               />
-              {errors.amount && (
-                <p className="text-danger text-[11px] mt-1">Amount must be greater than 0.</p>
-              )}
-            </div>
-            <div>
-              <Label className="text-[11px]">Linked Advance PR (optional)</Label>
-              <Select
-                value={watch("advance_pr_id") || "_none"}
-                onValueChange={(v) => setValue("advance_pr_id", v === "_none" ? "" : v)}
-              >
-                <SelectTrigger className="h-9 text-[12px]">
-                  <SelectValue placeholder="No link" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="_none">No link</SelectItem>
-                  {advancePRs.map((pr) => (
-                    <SelectItem key={pr.id} value={pr.id}>
-                      PR-{String(pr.pr_no).padStart(3, "0")} · {pr.title || "Advance"} · ₹{Number(pr.total_amount).toLocaleString("en-IN")}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
             </div>
           </div>
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <Label className="text-[11px]">
-                Head of Expense <span className="text-danger">*</span>
-              </Label>
+              <Label className="text-[11px]">Head of department</Label>
               <TaxonomyDropdown
                 value={head}
-                onChange={(v) => {
-                  setValue("head_of_expense", v);
-                  setValue("sub_head_of_expense", "");
-                }}
+                onChange={(v) => { setValue("head_of_expense", v); setValue("sub_head_of_expense", ""); }}
                 options={taxonomy.heads}
                 placeholder="Select head…"
               />
             </div>
             <div>
-              <Label className="text-[11px]">Sub-Head</Label>
+              <Label className="text-[11px]">Sub head of dept</Label>
               <TaxonomyDropdown
                 value={watch("sub_head_of_expense")}
                 onChange={(v) => setValue("sub_head_of_expense", v)}
@@ -249,12 +212,21 @@ export function CashLedgerSpendDialog({ open, onClose, projectId, onSaved }: Pro
             </div>
           </div>
 
+          {/* Proof of Payment — both documents optional. */}
+          <div className="rounded-md border border-border p-3 space-y-3">
+            <p className="text-[12px] font-semibold text-foreground">Proof of Payment</p>
+            <div className="grid grid-cols-2 gap-3">
+              {uploadField("Voucher no", voucherFile, setVoucherFile)}
+              {uploadField("Bill proof", billProof, setBillProof)}
+            </div>
+          </div>
+
           <div>
-            <Label className="text-[11px]" htmlFor="note">Note</Label>
+            <Label className="text-[11px]" htmlFor="note">Description</Label>
             <Textarea
               id="note"
-              className="text-[12px] min-h-16"
-              placeholder="Optional — what was this for?"
+              className="text-[12px] min-h-[200px]"
+              placeholder="What was this spent on?"
               {...register("note")}
             />
           </div>
@@ -264,7 +236,7 @@ export function CashLedgerSpendDialog({ open, onClose, projectId, onSaved }: Pro
               Cancel
             </Button>
             <Button type="submit" disabled={loading}>
-              {loading ? "Saving…" : "Record Spend"}
+              {loading ? "Saving…" : "Save record"}
             </Button>
           </DialogFooter>
         </form>

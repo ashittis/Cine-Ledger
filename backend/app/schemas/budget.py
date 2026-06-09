@@ -157,6 +157,9 @@ class BudgetLineOut(_BudgetLineBase):
     project_id: str
     documents: list[VendorDocOut] = []
     paid_amount: Decimal = Decimal(0)
+    # Σ amount_to_be_paid (base only, excluding GST/TDS) across this line's
+    # PAID-PR entries. Feeds the New-PR "Advanced / Paid Till Date" auto-fill.
+    paid_base_amount: Decimal = Decimal(0)
     # Informational: Σ Cash Ledger spends (non-PR CASH-mode entries) tagged to
     # this budget line. Does NOT count toward `paid_amount` or `balance` —
     # those reflect PR-paid amounts only. Surfaced so the Budget Breakdown

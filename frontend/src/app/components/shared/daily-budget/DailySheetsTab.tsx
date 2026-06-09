@@ -502,7 +502,7 @@ export function DailySheetsTab({ days, onDirtyChange }: Props) {
         cellClass: "text-center font-mono tabular-nums text-muted-foreground text-[11px]",
       },
       {
-        key: "description", header: "Description", type: "text", width: 320,
+        key: "description", header: "Description", type: "text", width: 440,
         locked: (r) => cellsLocked || r.row_type !== "DATA" || r.is_locked,
         cellClass: (r) =>
           r.row_type === "SUB_HEADER" ? "font-semibold uppercase tracking-wide text-foreground" :

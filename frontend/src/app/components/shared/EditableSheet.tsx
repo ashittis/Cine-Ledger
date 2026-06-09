@@ -62,18 +62,23 @@ interface Props<R> {
   sectionOf?: (row: R) => string | null;
 }
 
-interface Layout { widths: Record<string, number>; order: string[]; }
+// `widthOverrides` holds ONLY columns the user has dragged to resize — never
+// the code defaults. That way a column's default width (col.width) always wins
+// until the user overrides it, so changing a default in code takes effect for
+// everyone immediately (no storageKey bump needed). The `-v2` prefix is a
+// one-time reset to drop the old format that persisted every width.
+interface Layout { widthOverrides: Record<string, number>; order: string[]; }
 
 function loadLayout(key: string | undefined): Layout | null {
   if (!key || typeof window === "undefined") return null;
   try {
-    const raw = window.localStorage.getItem(`sheet-layout:${key}`);
+    const raw = window.localStorage.getItem(`sheet-layout-v2:${key}`);
     return raw ? (JSON.parse(raw) as Layout) : null;
   } catch { return null; }
 }
 function saveLayout(key: string | undefined, layout: Layout) {
   if (!key || typeof window === "undefined") return;
-  try { window.localStorage.setItem(`sheet-layout:${key}`, JSON.stringify(layout)); } catch {}
+  try { window.localStorage.setItem(`sheet-layout-v2:${key}`, JSON.stringify(layout)); } catch {}
 }
 
 function colLetter(n: number): string {
@@ -115,29 +120,26 @@ function EditableSheetInner<R extends Record<string, any>>(
   ref: React.ForwardedRef<SheetHandle>,
 ) {
   const defaultOrder = useMemo(() => columns.map((c) => c.key), [columns]);
-  const defaultWidths = useMemo(
-    () => Object.fromEntries(columns.map((c) => [c.key, c.width ?? 140])),
-    [columns],
-  );
 
   const [order, setOrder] = useState<string[]>(defaultOrder);
-  const [widths, setWidths] = useState<Record<string, number>>(defaultWidths);
+  // Only user-dragged widths; everything else falls back to the column default.
+  const [widths, setWidths] = useState<Record<string, number>>({});
 
   // Hydrate persisted layout once per storageKey.
   useEffect(() => {
     const saved = loadLayout(storageKey);
-    if (!saved) { setOrder(defaultOrder); setWidths(defaultWidths); return; }
+    if (!saved) { setOrder(defaultOrder); setWidths({}); return; }
     const known = new Set(defaultOrder);
     const restored = (saved.order ?? []).filter((k) => known.has(k));
     for (const k of defaultOrder) if (!restored.includes(k)) restored.push(k);
     setOrder(restored);
-    setWidths({ ...defaultWidths, ...(saved.widths ?? {}) });
+    setWidths(saved.widthOverrides ?? {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [storageKey]);
 
   useEffect(() => {
     if (!storageKey) return;
-    const t = setTimeout(() => saveLayout(storageKey, { widths, order }), 200);
+    const t = setTimeout(() => saveLayout(storageKey, { widthOverrides: widths, order }), 200);
     return () => clearTimeout(t);
   }, [widths, order, storageKey]);
 
@@ -399,21 +401,42 @@ function EditableSheetInner<R extends Record<string, any>>(
   const rowResize = useResizableRows({ storageKey: storageKey ?? "default", defaultHeight: 32 });
 
   // ── Resize / reorder (header drag handles) ─────────────────────────────
+  // Column resize uses window-level pointer listeners (stable refs so add/remove
+  // pair up across the re-renders setWidths triggers). It must NOT rely on the
+  // native HTML5 drag of the header (that's column reorder) — see the guard in
+  // onHeaderDragStart, which cancels reorder while a resize is in flight.
   const dragCol = useRef<{ key: string; startX: number; startW: number } | null>(null);
-  const startResize = (key: string, e: React.PointerEvent) => {
-    e.preventDefault(); e.stopPropagation();
-    dragCol.current = { key, startX: e.clientX, startW: widths[key] ?? 140 };
-    (e.target as HTMLElement).setPointerCapture(e.pointerId);
-  };
-  const onResizeMove = (e: React.PointerEvent) => {
+  // While the cursor is over a column's resize strip we turn OFF that header's
+  // native reorder drag, so a drag on the edge always resizes (never reorders).
+  const [resizeHoverKey, setResizeHoverKey] = useState<string | null>(null);
+  // Classic mouse-drag column resize: mousedown on the edge strip, then track
+  // mousemove/up on the document so the drag keeps working even when the cursor
+  // races past the (thin) handle.
+  const onResizeMove = useCallback((e: MouseEvent) => {
     if (!dragCol.current) return;
     const { key, startX, startW } = dragCol.current;
     setWidths((w) => ({ ...w, [key]: Math.max(60, startW + (e.clientX - startX)) }));
-  };
-  const endResize = () => { dragCol.current = null; };
+  }, []);
+  const endResize = useCallback(() => {
+    dragCol.current = null;
+    document.removeEventListener("mousemove", onResizeMove);
+    document.removeEventListener("mouseup", endResize);
+    document.body.style.cursor = "";
+    document.body.style.userSelect = "";
+  }, [onResizeMove]);
+  const startResize = useCallback((key: string, startX: number, startW: number) => {
+    dragCol.current = { key, startX, startW };
+    document.addEventListener("mousemove", onResizeMove);
+    document.addEventListener("mouseup", endResize);
+    document.body.style.cursor = "col-resize";
+    document.body.style.userSelect = "none";
+  }, [onResizeMove, endResize]);
 
   const dragColKey = useRef<string | null>(null);
   const onHeaderDragStart = (key: string) => (e: React.DragEvent) => {
+    // A column resize was started on this header's handle — don't let the
+    // native reorder drag hijack the pointer stream (that's the resize bug).
+    if (dragCol.current) { e.preventDefault(); return; }
     dragColKey.current = key; e.dataTransfer.effectAllowed = "move";
   };
   const onHeaderDragOver = (e: React.DragEvent) => { e.preventDefault(); e.dataTransfer.dropEffect = "move"; };
@@ -594,9 +617,21 @@ function EditableSheetInner<R extends Record<string, any>>(
       className="flex-1 min-h-0 overflow-auto"
       tabIndex={0}
       onKeyDown={onKeyDown}
-      onPointerMove={onResizeMove} onPointerUp={endResize} onPointerLeave={endResize}
     >
-      <table className="text-sm border-collapse" style={{ minWidth: "100%" }}>
+      <table
+        className="text-sm border-collapse"
+        style={{
+          // table-layout:fixed makes the <col> widths authoritative (auto layout
+          // treats them as mere hints and overrides them by content — which is
+          // why columns wouldn't widen or resize). Width = exact sum of all
+          // columns so each renders at its set width and the sheet scrolls.
+          tableLayout: "fixed",
+          width:
+            headerLeftWidth + (canRowReorder ? 32 : 0) +
+            orderedColumns.reduce((s, c) => s + (widths[c.key] ?? c.width ?? 140), 0),
+          minWidth: "100%",
+        }}
+      >
         <colgroup>
           <col style={{ width: headerLeftWidth }} />
           {canRowReorder && <col style={{ width: 32 }} />}
@@ -631,19 +666,26 @@ function EditableSheetInner<R extends Record<string, any>>(
             {orderedColumns.map((c, i) => (
               <th
                 key={c.key}
-                draggable={c.type !== "action"}
+                draggable={c.type !== "action" && resizeHoverKey !== c.key}
                 onDragStart={onHeaderDragStart(c.key)}
                 onDragOver={onHeaderDragOver}
                 onDrop={onHeaderDrop(c.key)}
                 className={`relative text-left px-3 py-2.5 font-semibold text-emerald-900 text-[11px] uppercase tracking-[0.04em] whitespace-nowrap border-r border-emerald-200 last:border-r-0 select-none transition-colors ${
                   active?.ci === i ? "bg-emerald-100" : ""
                 }`}
-                title={c.type !== "action" ? "Drag to reorder · drag right edge to resize column · drag row bottoms to resize height · Ctrl + ± to zoom" : undefined}
+                title={c.type !== "action" ? "Drag right edge to resize · drag header to reorder · drag row bottoms to resize height · Ctrl + ± to zoom" : undefined}
               >
                 {c.header}
                 <span
-                  onPointerDown={(e) => startResize(c.key, e)}
-                  className="absolute top-0 right-0 h-full w-1.5 cursor-col-resize hover:bg-emerald-600/40"
+                  draggable={false}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    startResize(c.key, e.clientX, widths[c.key] ?? c.width ?? 140);
+                  }}
+                  onMouseEnter={() => setResizeHoverKey(c.key)}
+                  onMouseLeave={() => setResizeHoverKey(null)}
+                  className="absolute top-0 bottom-0 right-0 w-3 cursor-col-resize hover:bg-emerald-500/50 z-10"
                 />
               </th>
             ))}
@@ -694,7 +736,7 @@ function EditableSheetInner<R extends Record<string, any>>(
                     {ri + 1}
                     <span
                       {...rowResize.getHandleProps(k)}
-                      className="absolute left-0 right-0 bottom-0 h-1 cursor-row-resize hover:bg-emerald-600/40"
+                      className="absolute left-0 right-0 bottom-0 h-2 cursor-row-resize hover:bg-emerald-600/40"
                       title="Drag to resize row height"
                     />
                   </td>
