@@ -65,6 +65,14 @@ class PaymentRequisitionUpdate(BaseModel):
     """Body for PATCH /payment-requisitions/{id} (preparer, DRAFT/RETURNED only)."""
     title: str | None = None
     note: str | None = None
+    advance_amount: Decimal | None = None  # ADVANCE PRs only
+
+    @field_validator("advance_amount")
+    @classmethod
+    def _amount_positive_if_set(cls, v: Decimal | None) -> Decimal | None:
+        if v is not None and v <= 0:
+            raise ValueError("advance_amount must be > 0")
+        return v
 
 
 class PRLineItemsRequest(BaseModel):

@@ -111,10 +111,6 @@ const num = (v: unknown) => (v === null || v === undefined || v === "" ? 0 : Num
 const round2 = (n: number) => Math.round(n * 100) / 100;
 const inr = (v: number | null) =>
   v === null || v === undefined ? "—" : new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" }).format(v);
-// Plain number display (no ₹/commas) for auto-computed cells that should read
-// like the other typable number columns.
-const fmtPlain = (v: number | null) =>
-  v === null || v === undefined ? "" : String(round2(Number(v)));
 
 interface Props {
   projectId: string;
@@ -609,12 +605,12 @@ export function SpreadsheetEntryGrid({
     // Auto + read-only: the vendor's cumulative paid-to-date, seeded from the
     // budget line's paid_amount when a Party Name is picked (applyParticular).
     { key: "advance_paid", header: "Advanced /Paid Till Date", type: "number", width: 160, placeholder: "0", locked: () => true },
-    // Balance Amt Payable — auto = Total Bill − Advance (read-only, plain number).
-    { key: "balance_amt_payable", header: "Balance Amt Payable", type: "computed", width: 150, format: fmtPlain,
+    // Balance Amt Payable — auto = Total Bill − Advance (read-only, ₹ Indian-grouped).
+    { key: "balance_amt_payable", header: "Balance Amt Payable", type: "computed", width: 150, format: inr,
       compute: (r) => round2(num(r.total_bill_amount) - num(r.advance_paid)) },
     { key: "amount_to_be_paid", header: "Amount to be paid now", type: "number", width: 160, placeholder: "0" },
-    // Pending — auto = Balance − Amount to be paid now (read-only, plain number).
-    { key: "pending_amount", header: "Pending Amount", type: "computed", width: 140, format: fmtPlain,
+    // Pending — auto = Balance − Amount to be paid now (read-only, ₹ Indian-grouped).
+    { key: "pending_amount", header: "Pending Amount", type: "computed", width: 140, format: inr,
       compute: (r) => round2((num(r.total_bill_amount) - num(r.advance_paid)) - num(r.amount_to_be_paid)) },
     { key: "cgst_rate", header: "CGST %", type: "select", width: 90, numeric: true,
       placeholder: "0", options: () => [0, 2.5, 6, 9, 14] },

@@ -101,7 +101,12 @@ function buildModel(
       { to: `${base}/budget`, label: "Total Movie Budget", icon: Wallet },
       { to: `${base}/movie-budget`, label: "Movie Budget", icon: ClipboardList },
       { to: `${base}/daily-budget`, label: "Shoot Schedules", icon: CalendarRange },
+    ];
+
+    // REGISTRATIONS — vendor + inventory registries (shown first).
+    const registrationItems: NavItem[] = [
       { to: `${base}/vendors`, label: "Vendor Registration", icon: BookUser },
+      { to: `${base}/inventory`, label: "Inventory", icon: Package },
     ];
 
     // EXECUTE + TRACK differ per role because the default landing page
@@ -133,11 +138,9 @@ function buildModel(
     const trackItems: NavItem[] = isAccountsTeam
       ? [
           { to: `${base}/breakdown`, label: "Budget Breakdown", icon: Layers },
-          { to: `${base}/inventory`, label: "Inventory", icon: Package },
         ]
       : [
           { to: base, label: "Budget Breakdown", icon: Layers, end: true },
-          { to: `${base}/inventory`, label: "Inventory", icon: Package },
         ];
 
     // CASH — Plane B. Visually separated from EXECUTE (which carries the PR
@@ -150,10 +153,11 @@ function buildModel(
     return {
       backLink,
       groups: [
-        { label: "PLAN", items: planItems },
+        { label: "REGISTRATIONS", items: registrationItems },
         { label: "EXECUTE", items: executeItems },
         { label: "CASH", items: cashItems },
         { label: "TRACK", items: trackItems },
+        { label: "PLAN", items: planItems },
       ],
     };
   }

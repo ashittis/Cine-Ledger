@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { EditableSheet, type SheetColumn } from "@/app/components/shared/EditableSheet";
 import { Button } from "@/app/components/ui/button";
 import {
@@ -260,15 +260,35 @@ export function EstimatedBudgetTab({
     };
   }, [scheduleId]);
 
-  const addRowToSection = useCallback((sectionName: string) => {
+  // Add a DATA row to a section. When `afterSubHeaderKey` is given, the row is
+  // inserted at the END of that sub-heading's group (after its last DATA row,
+  // before the next SUB_HEADER / TOTAL / SPACER) — i.e. hierarchical adding.
+  const addRowToSection = useCallback((sectionName: string, afterSubHeaderKey?: number) => {
     const newRow = _makeRow(sectionName, "DATA");
-    // Insert right after the last row of that section so the EditableSheet
-    // (which renders rows in array order) groups the new row visually.
     setRows((prev) => {
-      const lastIdx = prev.findLastIndex((r) => r.section_name === sectionName);
-      if (lastIdx === -1) return [...prev, newRow];
       const next = [...prev];
-      next.splice(lastIdx + 1, 0, newRow);
+      let insertIdx: number;
+      if (afterSubHeaderKey != null) {
+        const shIdx = prev.findIndex((r) => r._key === afterSubHeaderKey);
+        if (shIdx === -1) {
+          const lastIdx = prev.findLastIndex((r) => r.section_name === sectionName);
+          insertIdx = lastIdx === -1 ? prev.length : lastIdx + 1;
+        } else {
+          // Walk past this sub-heading's own DATA rows; stop at the next
+          // SUB_HEADER / TOTAL / SPACER or when the section changes.
+          let j = shIdx + 1;
+          while (
+            j < prev.length &&
+            prev[j].section_name === sectionName &&
+            prev[j].row_type === "DATA"
+          ) j++;
+          insertIdx = j;
+        }
+      } else {
+        const lastIdx = prev.findLastIndex((r) => r.section_name === sectionName);
+        insertIdx = lastIdx === -1 ? prev.length : lastIdx + 1;
+      }
+      next.splice(insertIdx, 0, newRow);
       return next;
     });
     setDirty(true);
@@ -316,17 +336,23 @@ export function EstimatedBudgetTab({
     addRowToSection(last?.section_name || "CUSTOM");
   }, [addRowToSection]);
 
-  // Distinct section names in display order — used by the dropdown menu.
-  const sectionNames = useMemo(() => {
-    const seen = new Set<string>();
-    const list: string[] = [];
+  // Section → its sub-headings (SUB_HEADER rows within the section, e.g.
+  // "MAKE-UP & HAIR DRESSER" inside BATTAS), so the Add menu can offer adding a
+  // row under a specific sub-heading. Skips a section's self-named header.
+  const sectionTree = useMemo(() => {
+    const out: { name: string; subHeaders: { key: number; label: string }[] }[] = [];
+    const byName = new Map<string, { name: string; subHeaders: { key: number; label: string }[] }>();
     for (const r of rows) {
-      if (!seen.has(r.section_name)) {
-        seen.add(r.section_name);
-        list.push(r.section_name);
+      let sec = byName.get(r.section_name);
+      if (!sec) { sec = { name: r.section_name, subHeaders: [] }; byName.set(r.section_name, sec); out.push(sec); }
+      if (r.row_type === "SUB_HEADER") {
+        const label = (r.description || "").trim();
+        if (label && label.toUpperCase() !== r.section_name.toUpperCase()) {
+          sec.subHeaders.push({ key: r._key, label });
+        }
       }
     }
-    return list;
+    return out;
   }, [rows]);
 
   const handleDeleteRow = useCallback(async (r: LocalRow) => {
@@ -374,10 +400,12 @@ export function EstimatedBudgetTab({
     setSaving(true);
     try {
       const payload = {
-        rows: rowsRef.current.map((r) => ({
+        // Re-sequence row_order from the current array order so rows inserted
+        // mid-section (e.g. under a sub-heading) persist in their visible spot.
+        rows: rowsRef.current.map((r, i) => ({
           id: r.id.startsWith("tmp_") ? null : r.id,
           section_name: r.section_name,
-          row_order: r.row_order,
+          row_order: i,
           row_type: r.row_type,
           s_no: r.s_no,
           description: r.description,
@@ -638,23 +666,34 @@ export function EstimatedBudgetTab({
                     <Plus size={12} /> Add <ChevronDown size={10} />
                   </Button>
                 </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="w-56">
+                <DropdownMenuContent align="end" className="w-64 max-h-[60vh] overflow-y-auto">
                   <DropdownMenuLabel className="text-[10px] uppercase tracking-wide text-muted-foreground">
-                    Add row to section
+                    Add row to section / sub-heading
                   </DropdownMenuLabel>
-                  {sectionNames.length === 0 && (
+                  {sectionTree.length === 0 && (
                     <DropdownMenuItem disabled className="text-[11px] text-muted-foreground">
                       No sections yet
                     </DropdownMenuItem>
                   )}
-                  {sectionNames.map((sec) => (
-                    <DropdownMenuItem
-                      key={sec}
-                      className="text-[12px]"
-                      onSelect={() => addRowToSection(sec)}
-                    >
-                      <Plus size={11} /> <span className="truncate">{sec}</span>
-                    </DropdownMenuItem>
+                  {sectionTree.map((sec) => (
+                    <Fragment key={sec.name}>
+                      <DropdownMenuItem
+                        className="text-[12px]"
+                        onSelect={() => addRowToSection(sec.name)}
+                      >
+                        <Plus size={11} /> <span className="truncate font-medium">{sec.name}</span>
+                      </DropdownMenuItem>
+                      {sec.subHeaders.map((sh) => (
+                        <DropdownMenuItem
+                          key={sh.key}
+                          className="text-[12px] pl-7"
+                          onSelect={() => addRowToSection(sec.name, sh.key)}
+                        >
+                          <Plus size={11} />
+                          <span className="truncate text-muted-foreground">↳ {sh.label}</span>
+                        </DropdownMenuItem>
+                      ))}
+                    </Fragment>
                   ))}
                   <DropdownMenuSeparator />
                   <DropdownMenuItem

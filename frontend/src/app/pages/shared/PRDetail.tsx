@@ -12,6 +12,9 @@ import {
   formatINR, formatDate, formatDateTime, formatPrNumber,
 } from "@/app/lib/formatters";
 import { Button } from "@/app/components/ui/button";
+import { Input } from "@/app/components/ui/input";
+import { Label } from "@/app/components/ui/label";
+import { Textarea } from "@/app/components/ui/textarea";
 import { Card } from "@/app/components/ui/card";
 import { Skeleton } from "@/app/components/ui/skeleton";
 import { Badge } from "@/app/components/ui/badge";
@@ -144,13 +147,26 @@ export function PRDetail({ prId, backHref, backLabel = "Back" }: Props) {
     (isPreparer || isATorAdmin) &&
     (pr.status === "draft" || pr.status === "returned");
 
+  // Advance PRs have no line items — the preparer edits amount/title/note
+  // inline while the PR is editable (DRAFT or recalled → RETURNED).
+  const canEditAdvance =
+    !!pr &&
+    pr.pr_type === "advance" &&
+    isPreparer &&
+    (pr.status === "draft" || pr.status === "returned");
+
   // Recall (pull back to RETURNED) is available to preparer + Account's
   // Team on any non-DRAFT non-PAID state. PR-in-RETURNED is already with
   // the preparer; the recall button is hidden in that case to avoid noise.
+  // Recall is allowed only up to (and including) the CEO step — once the CEO
+  // has approved, the PR is locked from being pulled back to edit.
+  const ceoApproved =
+    !!pr && pr.steps.some((s) => s.role === "ceo" && s.status === "approved");
   const canRecall =
     !!pr &&
     (isPreparer || isATorAdmin) &&
-    (pr.status === "in_approval" || pr.status === "approved");
+    (pr.status === "in_approval" || pr.status === "approved") &&
+    !ceoApproved;
 
   const onApprove = async () => {
     if (!pr) return;
@@ -325,11 +341,15 @@ export function PRDetail({ prId, backHref, backLabel = "Back" }: Props) {
                 </p>
               </div>
               {pr.line_items.length === 0 ? (
-                <p className="px-5 py-10 text-center text-[13px] text-muted-foreground">
-                  {pr.pr_type === "advance"
-                    ? "Advance PRs don't carry vendor line items."
-                    : "No line items attached yet."}
-                </p>
+                canEditAdvance ? (
+                  <AdvancePREdit pr={pr} onSaved={load} />
+                ) : (
+                  <p className="px-5 py-10 text-center text-[13px] text-muted-foreground">
+                    {pr.pr_type === "advance"
+                      ? "Advance PRs don't carry vendor line items."
+                      : "No line items attached yet."}
+                  </p>
+                )
               ) : canEditLineItems ? (
                 // Inline spreadsheet — DRAFT / RETURNED + (preparer | AT | admin).
                 // Scoped to this PR's line items only (entryIds); Save All
@@ -612,6 +632,63 @@ export function PRDetail({ prId, backHref, backLabel = "Back" }: Props) {
           </DialogContent>
         </Dialog>
       </div>
+    </div>
+  );
+}
+
+/** Inline editor for a recalled / draft ADVANCE PR (amount + title + note).
+ * Advance PRs have no line items, so this replaces the spreadsheet edit path. */
+function AdvancePREdit({ pr, onSaved }: { pr: PRDetailData; onSaved: () => void }) {
+  const [amount, setAmount] = useState(String(pr.total_amount ?? ""));
+  const [title, setTitle] = useState(pr.title ?? "");
+  const [note, setNote] = useState(pr.note ?? "");
+  const [saving, setSaving] = useState(false);
+
+  const save = async () => {
+    const amt = parseFloat(amount);
+    if (!amt || amt <= 0) {
+      toast.error("Advance amount must be greater than 0");
+      return;
+    }
+    setSaving(true);
+    try {
+      await api.patch(`/payment-requisitions/${pr.id}`, {
+        advance_amount: amt,
+        title,
+        note: note || null,
+      });
+      toast.success("Advance PR updated");
+      onSaved();
+    } catch (err) {
+      toast.error((err as { message?: string })?.message || "Update failed");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="px-5 py-5 space-y-4 max-w-xl">
+      <p className="text-[12px] text-muted-foreground">
+        Advance PRs carry no vendor line items — edit the amount and details below, then re-raise.
+      </p>
+      <div>
+        <Label className="text-[11px]" htmlFor="adv_amount">Advance amount (₹)</Label>
+        <Input id="adv_amount" type="number" step="0.01" className="h-9 text-[13px]"
+          value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0" />
+      </div>
+      <div>
+        <Label className="text-[11px]" htmlFor="adv_title">Title</Label>
+        <Input id="adv_title" className="h-9 text-[13px]"
+          value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Daily shoot advance" />
+      </div>
+      <div>
+        <Label className="text-[11px]" htmlFor="adv_note">Note</Label>
+        <Textarea id="adv_note" className="text-[13px] min-h-20"
+          value={note} onChange={(e) => setNote(e.target.value)} placeholder="Optional" />
+      </div>
+      <Button size="sm" onClick={save} disabled={saving}>
+        {saving ? "Saving…" : "Save changes"}
+      </Button>
     </div>
   );
 }

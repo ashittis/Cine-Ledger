@@ -1,19 +1,16 @@
 "use client";
 
-import { useState } from "react";
 import { Button } from "@/app/components/ui/button";
-import { Edit2, ListOrdered, Lock, Download } from "lucide-react";
+import { ListOrdered, Lock, Download } from "lucide-react";
 import { toast } from "sonner";
 import { api } from "@/app/lib/api";
 import type { ShootDay } from "./ShootScheduleGrid";
-import { ShootScheduleGrid } from "./ShootScheduleGrid";
 
 interface Props {
   projectId: string;
   scheduleId: string;
   days: ShootDay[];
-  onRefresh: () => Promise<void>;
-  /** When false, the user sees the read-only DETHADI view with no Edit Days button. */
+  /** Gates the "add from Daily Sheets" hint shown in the empty state. */
   canEdit: boolean;
 }
 
@@ -34,44 +31,10 @@ function dowLabel(iso: string): string {
 const todayISO = () => new Date().toISOString().slice(0, 10);
 
 export function ScheduleIndexTab({
-  projectId, scheduleId, days, onRefresh, canEdit,
+  projectId, scheduleId, days, canEdit,
 }: Props) {
-  const [editing, setEditing] = useState(false);
-
-  // Edit mode reuses the legacy ShootScheduleGrid (column resize, undo,
-  // Add Day / Add Multiple Days, lock toggle). Cashier/EP never enter this.
-  if (editing) {
-    return (
-      <div className="p-4 flex flex-col h-full">
-        <div className="flex items-center gap-2 mb-2 flex-shrink-0">
-          <Button
-            size="sm" variant="outline"
-            onClick={async () => {
-              await onRefresh();
-              setEditing(false);
-            }}
-          >
-            ← Back to Schedule Index
-          </Button>
-          <span className="text-[12px] text-muted-foreground">
-            Add / edit / lock shoot days. Returns to read-only Schedule
-            Index when you save and exit.
-          </span>
-        </div>
-        <div className="flex-1 min-h-0">
-          <ShootScheduleGrid
-            projectId={projectId}
-            scheduleId={scheduleId}
-            days={days}
-            readOnly={false}
-            onRefresh={onRefresh}
-          />
-        </div>
-      </div>
-    );
-  }
-
-  // ── Read-only DETHADI ──────────────────────────────────────────────────
+  // Read-only index — one auto-generated row per shoot day. Days are added /
+  // edited from the Daily Sheets tab (the "+ Add day" button there).
   let cum = 0;
   const enriched = days.map((d) => {
     cum += Number(d.no_of_call_sheets) || 0;
@@ -100,14 +63,6 @@ export function ScheduleIndexTab({
           >
             <Download size={12} /> Export
           </Button>
-          {canEdit && (
-            <Button
-              size="sm" variant="outline"
-              onClick={() => setEditing(true)}
-            >
-              <Edit2 size={12} /> Edit Days
-            </Button>
-          )}
         </div>
       </div>
 
@@ -115,10 +70,8 @@ export function ScheduleIndexTab({
         <div className="text-center py-12 text-muted-foreground text-[12px] border border-dashed border-border rounded-lg">
           No shoot days yet.
           {canEdit && (
-            <div className="mt-2">
-              <Button size="sm" variant="outline" onClick={() => setEditing(true)}>
-                <Edit2 size={12} /> Add days
-              </Button>
+            <div className="mt-1 text-[11px]">
+              Add your first day from the <strong>Daily Sheets</strong> tab.
             </div>
           )}
         </div>

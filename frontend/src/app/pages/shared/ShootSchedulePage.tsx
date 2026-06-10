@@ -239,7 +239,6 @@ export function ShootSchedulePage() {
               projectId={projectId}
               scheduleId={scheduleId}
               days={detail.days}
-              onRefresh={refresh}
               canEdit={canEditSchedule}
             />
           )}
@@ -258,7 +257,10 @@ export function ShootSchedulePage() {
         <TabsContent value="daily" className="m-0 flex-1 min-h-0 flex flex-col">
           {detail && (
             <DailySheetsTab
+              projectId={projectId}
+              scheduleId={scheduleId}
               days={detail.days}
+              onDayAdded={refresh}
               onDirtyChange={(d) => { dailyDirtyRef.current = d; }}
             />
           )}

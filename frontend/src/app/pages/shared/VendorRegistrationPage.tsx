@@ -15,7 +15,7 @@ import { Dialog, DialogContent, DialogTitle } from "@/app/components/ui/dialog";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/app/components/ui/tabs";
 import { Button } from "@/app/components/ui/button";
 import { toast } from "sonner";
-import { Plus, Save, Trash2, Upload, Loader2, FileText, X, UserPlus, Clock } from "lucide-react";
+import { Plus, Save, Trash2, Upload, Loader2, FileText, X, UserPlus, Clock, ExternalLink } from "lucide-react";
 
 const num = (v: unknown) => (v === null || v === undefined || v === "" ? 0 : Number(v) || 0);
 
@@ -147,6 +147,10 @@ export function VendorRegistrationPage() {
   useEffect(() => { savedRef.current = savedRows; }, [savedRows]);
   const dirtyFields = useRef<Map<string, Set<string>>>(new Map());
   const creating = useRef<Set<number>>(new Set());
+  // Keys of rows edited since the last save. Nothing persists until the user
+  // clicks "Save all" — typing never auto-creates a vendor, so leaving the
+  // page and returning shows a clean, empty register form.
+  const dirty = useRef<Set<number>>(new Set());
   const autosave = useAutoSave({ debounceMs: 600 });
 
   const load = useCallback(async () => {
@@ -217,8 +221,10 @@ export function VendorRegistrationPage() {
         ? { ...r, head_of_expense: String(value ?? ""), sub_head_of_expense: "" }
         : ({ ...r, [field]: value } as VendorRow),
     );
-    queueMicrotask(() => scheduleSave(key));
-  }, [scheduleSave]);
+    // Local edit only — mark dirty; persists on "Save all".
+    dirty.current.add(key);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const addDraftRows = () => setDraftRows((p) => [...p, ...Array.from({ length: 5 }, blankRow)]);
 
@@ -248,12 +254,25 @@ export function VendorRegistrationPage() {
   const flushAndSave = async () => {
     setSavingList(true);
     try {
-      // Kick any fillable draft rows then flush all pending autosaves.
+      const keys = new Set<number>();
+      // New draft rows complete enough to create.
       for (const r of draftRef.current) {
-        if (!r.id && canCreate(r) && !creating.current.has(r._key)) scheduleSave(r._key);
+        if (!r.id && canCreate(r)) keys.add(r._key);
+      }
+      // Existing saved rows that were edited (in the Registered vendors tab).
+      for (const k of dirty.current) {
+        const r = savedRef.current.find((x) => x._key === k);
+        if (r?.id) keys.add(k);
+      }
+      for (const k of keys) {
+        if (!creating.current.has(k)) scheduleSave(k);
       }
       await autosave.flushAll();
+      dirty.current.clear();
       toast.success("All changes saved");
+      // Reset the register form to clean empty rows and reload the saved list.
+      setDraftRows(Array.from({ length: 5 }, blankRow));
+      await load();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Save failed");
     } finally {
@@ -264,7 +283,7 @@ export function VendorRegistrationPage() {
   // ── Vendor document upload / view / delete (needs a saved row id) ─────────
   const uploadDoc = useCallback(async (row: VendorRow, docType: string, file: File) => {
     if (!row.id) {
-      toast.message("Fill Vendor Name, Head and Sub Head first — the vendor saves automatically, then upload.");
+      toast.message("Fill Vendor Name, Head and Sub Head, then click Save all — the document uploads with the vendor.");
       return;
     }
     const busyKey = `${row._key}:${docType}`;
@@ -383,6 +402,18 @@ export function VendorRegistrationPage() {
       render: (r) => renderDocCell(r, "aadhar_gst_copy") },
     { key: "_agreement_copy", header: "Agreement Copy", type: "action", width: 160,
       render: (r) => renderDocCell(r, "agreement_copy") },
+    { key: "_pan_aadhar_portal", header: "Check Link (Portal)", type: "action", width: 160,
+      render: () => (
+        <a
+          href="https://eportal.incometax.gov.in/iec/foservices/#/pre-login/bl-link-aadhaar-landing"
+          target="_blank"
+          rel="noopener noreferrer"
+          title="Open the Income-Tax portal to check the PAN–Aadhar link status, then set it in the next column"
+          className="inline-flex items-center gap-1 text-[12px] text-primary hover:underline"
+        >
+          <ExternalLink size={12} /> Check status
+        </a>
+      ) },
     { key: "pan_aadhar_link_status", header: "PAN/Aadhar Link Status", type: "select", width: 190,
       placeholder: "Select…", options: () => LINK_OPTIONS },
     { key: "contact_number", header: "Contact Number", type: "text", width: 170 },
@@ -424,7 +455,7 @@ export function VendorRegistrationPage() {
         <TabsContent value="register" className="flex-1 min-h-0 m-0 flex flex-col">
           <div className="px-6 py-2 border-b bg-card flex items-center gap-3 flex-shrink-0">
             <span className="text-[12px] text-muted-foreground">
-              Fill a row to register a vendor — it saves automatically once Vendor Name, Head and Sub Head are set. You can attach documents (cancelled cheque, PAN card, GST, Aadhar/GST copy, agreement) right away; they upload as soon as the vendor saves.
+              Fill a row to register a vendor — click <strong>Save all</strong> to register it (requires Vendor Name, Head and Sub Head). You can attach documents (cancelled cheque, PAN card, GST, Aadhar/GST copy, agreement) right away; they upload when you save.
             </span>
             <Button variant="outline" size="sm" className="ml-auto" onClick={addDraftRows}>
               <Plus size={14} /> Add rows

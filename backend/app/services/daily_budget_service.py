@@ -343,22 +343,40 @@ async def bulk_save_daily_sheet(
 
 async def add_custom_row(
     db: AsyncSession, section: DailyBudgetSection,
+    after_row_id: str | None = None,
 ) -> DailyBudgetRow:
     """Append a blank user-editable row to a section.
 
-    The new row sits just before the section's TOTAL row so totals stay
+    When `after_row_id` (a SUB_HEADER row) is given, the new row is inserted at
+    the END of that sub-heading's group (after its DATA rows) — hierarchical
+    adding. Otherwise it sits just before the section's TOTAL row so totals stay
     at the bottom; if no TOTAL row exists, it lands at the section's end.
     """
-    siblings = [r for r in section.rows if r.deleted_at is None]
-    total_row = next((r for r in siblings if r.row_type == DailyRowType.TOTAL), None)
-    if total_row is not None:
-        # Bump TOTAL's row_order down and insert before it.
-        insert_at = total_row.row_order
-        for r in siblings:
-            if r.row_order >= insert_at:
-                r.row_order += 1
-    else:
-        insert_at = (max((r.row_order for r in siblings), default=-1)) + 1
+    siblings = sorted(
+        [r for r in section.rows if r.deleted_at is None],
+        key=lambda r: r.row_order,
+    )
+    insert_at: int | None = None
+    if after_row_id:
+        idx = next((i for i, r in enumerate(siblings) if r.id == after_row_id), None)
+        if idx is not None:
+            # Walk past this sub-heading's own DATA rows; stop at the next
+            # SUB_HEADER / TOTAL / SPACER.
+            j = idx + 1
+            while j < len(siblings) and siblings[j].row_type == DailyRowType.DATA:
+                j += 1
+            insert_at = siblings[j].row_order if j < len(siblings) else (
+                (max((r.row_order for r in siblings), default=-1)) + 1
+            )
+    if insert_at is None:
+        total_row = next((r for r in siblings if r.row_type == DailyRowType.TOTAL), None)
+        insert_at = (
+            total_row.row_order if total_row is not None
+            else (max((r.row_order for r in siblings), default=-1)) + 1
+        )
+    for r in siblings:
+        if r.row_order >= insert_at:
+            r.row_order += 1
 
     # Next s_no for the section.
     max_s_no = max((r.s_no or 0) for r in siblings if r.row_type == DailyRowType.DATA) or 0

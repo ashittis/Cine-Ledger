@@ -404,7 +404,11 @@ async def get_cash_ledger(
     # Python NAME (uppercase). Compare on the value attribute.
     from app.models.entry import PaymentMode
     for e in entries:
-        full_net = entry_spend_amount(e)
+        # Cash-plane drain (CASH-mode, non-PR entries) — this is what moves the
+        # cashier's float. NOT entry_spend_amount() (budget plane, PAID-PR-gated):
+        # that returned 0 for standalone cash spends (so they'd show ₹0) and also
+        # needs payment_requisition eager-loaded (lazy load → MissingGreenlet 500).
+        full_net = cash_spent_amount(e)
         is_cash = e.payment_mode == PaymentMode.CASH
         dept = e.department or e.head_of_expense or "Uncategorized"
         particulars = f"{e.vendor_name} — {dept}"

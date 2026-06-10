@@ -94,6 +94,9 @@ class BulkSaveSheetRequest(BaseModel):
     # Daily Sheet UI surfaces it in the Day Details card and saves it on the
     # same round-trip so the user only sees one Save button.
     shoot_day_location: str | None = None
+    # Day-level date edit (also on shoot_days) — set on the Daily Sheet's Day
+    # Details card so the day created via "+ Add day" can be dated there.
+    shoot_date: date | None = None
 
 
 class DayContributionOut(BaseModel):

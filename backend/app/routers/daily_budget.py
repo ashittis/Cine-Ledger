@@ -5,6 +5,8 @@ Phase B + C will add the per-day Daily Budget Sheet endpoints, the Budget
 Allocation Wizard, and the Excel export.
 """
 from decimal import Decimal
+from datetime import date, timedelta
+import uuid
 from fastapi import APIRouter, Depends, HTTPException, Header
 from fastapi.responses import Response
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -19,7 +21,7 @@ from app.dependencies.access import assert_project_access
 from app.models.user import User, Role
 from app.models.project import Project
 from app.models.audit_log import AuditLog
-from app.models.shoot_schedule import ShootSchedule, ShootDay
+from app.models.shoot_schedule import ShootSchedule, ShootDay, ShootType
 from app.models.daily_budget import (
     DailyBudgetSheet, DailyBudgetSection, DailyBudgetRow,
 )
@@ -38,7 +40,7 @@ from app.schemas.estimated_budget import (
 from app.services.shoot_schedule_service import (
     ensure_default_schedule, list_schedules, list_schedules_with_stats,
     load_schedule_detail, bulk_save_days, soft_delete_day, set_day_lock,
-    insert_date_range,
+    insert_date_range, _day_of_week,
 )
 from app.services.daily_budget_service import (
     ensure_daily_sheet, bulk_save_daily_sheet, add_custom_row,
@@ -54,10 +56,10 @@ from app.services.estimated_budget_service import (
 
 router = APIRouter(tags=["daily-budget"])
 
-# Schedule editing: Admin / Producer / Account's Team. The per-project Accountant
-# and EP are read-only on the schedule. (Accountant becomes editor on the
-# Daily Budget Sheet — they log the spend.)
-_SCHEDULE_EDIT_ROLES = (Role.ADMIN, Role.PRODUCER, Role.ACCOUNTS_TEAM)
+# Schedule editing: Admin / Producer / Account's Team / Accountant. The
+# per-project Accountant creates/manages schedules + days (and logs spend on
+# the Daily Budget Sheet). EP remains read-only on the schedule.
+_SCHEDULE_EDIT_ROLES = (Role.ADMIN, Role.PRODUCER, Role.ACCOUNTS_TEAM, Role.ACCOUNTANT)
 # Daily Budget Sheet editing: the per-project Accountant joins (they log spend).
 _SHEET_EDIT_ROLES = (Role.ADMIN, Role.PRODUCER, Role.ACCOUNTS_TEAM, Role.ACCOUNTANT)
 # Estimated Budget editing: the per-project Accountant authors the
@@ -541,6 +543,60 @@ async def add_date_range(
     return await load_schedule_detail(db, project_id, schedule_id)
 
 
+@router.post(
+    "/projects/{project_id}/shoot-schedules/{schedule_id}/days/add-single",
+    response_model=ShootDayOut,
+    status_code=201,
+)
+async def add_single_day(
+    project_id: str,
+    schedule_id: str,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_roles(*_SCHEDULE_EDIT_ROLES)),
+):
+    """Create ONE shoot day (auto date = last day + 1, or today) + seed its
+    daily sheet, and return the new day so the Daily Sheets tab can open it
+    immediately. The date/details are then edited on the daily sheet itself."""
+    await assert_project_access(db, current_user, project_id)
+    sched = (await db.execute(
+        select(ShootSchedule)
+        .where(ShootSchedule.id == schedule_id)
+        .where(ShootSchedule.project_id == project_id)
+    )).scalar_one_or_none()
+    if not sched:
+        raise HTTPException(status_code=404, detail="Schedule not found")
+
+    last_day = (await db.execute(
+        select(ShootDay)
+        .where(ShootDay.schedule_id == schedule_id)
+        .where(ShootDay.deleted_at.is_(None))
+        .order_by(ShootDay.shoot_date.desc())
+        .limit(1)
+    )).scalar_one_or_none()
+    next_date = (last_day.shoot_date + timedelta(days=1)) if last_day else date.today()
+
+    new_day = ShootDay(
+        id=str(uuid.uuid4()),
+        schedule_id=schedule_id,
+        project_id=project_id,
+        day_number=(last_day.day_number + 1) if last_day else 1,
+        shoot_date=next_date,
+        day_of_week=_day_of_week(next_date),
+        no_of_call_sheets=Decimal("1"),
+        shoot_type=ShootType.SHOOTING,
+    )
+    db.add(new_day)
+    await db.flush()
+    await ensure_daily_sheet(db, new_day)
+    db.add(AuditLog(
+        entry_id=None, user_id=current_user.id,
+        action=f"Shoot day added: Day {new_day.day_number} · {new_day.shoot_date}",
+    ))
+    await db.commit()
+    await db.refresh(new_day)
+    return ShootDayOut.model_validate(new_day)
+
+
 @router.delete(
     "/projects/{project_id}/shoot-days/{day_id}", status_code=204,
 )
@@ -679,6 +735,12 @@ async def bulk_save_sheet(
     # Details card only needs one round-trip.
     if body.shoot_day_location is not None:
         day.location = body.shoot_day_location or None
+    # Day-level date: editable on the Daily Sheet's Day Details card. Keep the
+    # derived day_of_week + the sheet's denormalised shoot_date in sync.
+    if body.shoot_date is not None and body.shoot_date != day.shoot_date:
+        day.shoot_date = body.shoot_date
+        day.day_of_week = _day_of_week(body.shoot_date)
+        sheet.shoot_date = body.shoot_date
 
     payload = [r.model_dump(exclude_none=False) for r in body.rows]
     counts = await bulk_save_daily_sheet(db, sheet, payload)
@@ -719,6 +781,7 @@ async def add_row_endpoint(
     project_id: str,
     day_id: str,
     section_id: str,
+    after_row_id: str | None = None,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_roles(*_SHEET_EDIT_ROLES)),
 ):
@@ -731,7 +794,7 @@ async def add_row_endpoint(
     section = next((s for s in sheet.sections if s.id == section_id), None)
     if not section:
         raise HTTPException(status_code=404, detail="Section not found in this sheet")
-    await add_custom_row(db, section)
+    await add_custom_row(db, section, after_row_id=after_row_id)
     db.add(AuditLog(
         entry_id=None, user_id=current_user.id,
         action=f"Daily budget row added to '{section.section_name}' on Day {day.day_number}",

@@ -379,8 +379,9 @@ async def update_pr(
     current_user: User = Depends(require_roles(Role.ACCOUNTANT)),
     x_client_id: str | None = Header(default=None, alias="X-Client-Id"),
 ):
-    """Update title / note. Allowed only by the preparer, only in DRAFT or
-    RETURNED status (cannot edit while IN_APPROVAL, APPROVED, or PAID)."""
+    """Update title / note (and advance_amount for ADVANCE PRs). Allowed only by
+    the preparer, only in DRAFT or RETURNED status (cannot edit while
+    IN_APPROVAL, APPROVED, or PAID)."""
     pr = await pr_chain.lock_pr_for_action(db, pr_id)
     if not pr:
         raise HTTPException(status_code=404, detail="PR not found")
@@ -393,6 +394,10 @@ async def update_pr(
         pr.title = body.title
     if body.note is not None:
         pr.note = body.note
+    if body.advance_amount is not None:
+        if pr.pr_type != PRType.ADVANCE:
+            raise HTTPException(status_code=400, detail="advance_amount applies to ADVANCE PRs only")
+        pr.advance_amount = body.advance_amount
 
     await db.commit()
     full = await _load_pr_full(db, pr_id)
@@ -680,6 +685,20 @@ async def recall_pr(
         raise HTTPException(
             status_code=400,
             detail=f"PR in status {pr.status.value} cannot be recalled",
+        )
+
+    # Recall is only allowed up to (and including) the CEO step. Once the CEO has
+    # approved, the PR is locked from being pulled back to edit.
+    ceo_approved = (await db.execute(
+        select(PRApprovalStep.id)
+        .where(PRApprovalStep.pr_id == pr.id)
+        .where(PRApprovalStep.role == Role.CEO)
+        .where(PRApprovalStep.status == PRStepStatus.APPROVED)
+    )).first()
+    if ceo_approved:
+        raise HTTPException(
+            status_code=400,
+            detail="This PR has been approved by the CEO and can no longer be recalled.",
         )
 
     pr.status = PRStatus.RETURNED

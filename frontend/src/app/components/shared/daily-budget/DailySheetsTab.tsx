@@ -1,8 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { EditableSheet, type SheetColumn } from "@/app/components/shared/EditableSheet";
 import { Button } from "@/app/components/ui/button";
+import {
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem,
+  DropdownMenuLabel, DropdownMenuTrigger,
+} from "@/app/components/ui/dropdown-menu";
+import { useConfirm } from "@/app/context/ConfirmDialog";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
@@ -17,7 +22,7 @@ import { Textarea } from "@/app/components/ui/textarea";
 import { toast } from "sonner";
 import {
   Save, Send, Lock, Trash2, Plus, CheckCircle2, Circle, AlertCircle,
-  Link2, Unlink, Ban, Wrench, Download,
+  Link2, Unlink, Ban, Wrench, Download, ChevronDown,
 } from "lucide-react";
 import { api } from "@/app/lib/api";
 import { formatINROrDash as fmtINR } from "@/app/lib/formatters";
@@ -132,13 +137,18 @@ function DayPill({ day, active, onClick }: PillProps) {
 
 interface Props {
   days: ShootDay[];
+  projectId: string;
+  scheduleId: string;
+  /** Called after a new day is created so the parent refetches `days`. */
+  onDayAdded?: () => void | Promise<void>;
   /** Notify parent when local dirty state flips. Lets the parent's tab
    * router show a "discard unsaved changes?" guard before swapping us out. */
   onDirtyChange?: (dirty: boolean) => void;
 }
 
-export function DailySheetsTab({ days, onDirtyChange }: Props) {
+export function DailySheetsTab({ days, projectId, scheduleId, onDayAdded, onDirtyChange }: Props) {
   const { user } = useAuth();
+  const confirm = useConfirm();
   const canEdit = !!user && SHEET_EDIT_ROLES.has(user.role);
   const canCorrect = !!user && CORRECTION_ROLES.has(user.role);
 
@@ -157,6 +167,7 @@ export function DailySheetsTab({ days, onDirtyChange }: Props) {
   // Day Details card local state — persists with the rest of the sheet on
   // Save / Submit. Always mirrors server state immediately after a fresh load.
   const [dayLocation, setDayLocation] = useState<string>("");
+  const [shootDate, setShootDate] = useState<string>("");
   const [shootStart, setShootStart] = useState<string>("");
   const [packUp, setPackUp] = useState<string>("");
   // Dirty-guard: when the user clicks a different day pill (or any action
@@ -171,6 +182,7 @@ export function DailySheetsTab({ days, onDirtyChange }: Props) {
   rowsRef.current = rows;
   // Refs so handleSave can read latest values without re-binding on every keystroke.
   const dayLocationRef = useRef(dayLocation); dayLocationRef.current = dayLocation;
+  const shootDateRef = useRef(shootDate); shootDateRef.current = shootDate;
   const shootStartRef = useRef(shootStart); shootStartRef.current = shootStart;
   const packUpRef = useRef(packUp); packUpRef.current = packUp;
   const dirtyRef = useRef(dirty); dirtyRef.current = dirty;
@@ -188,7 +200,6 @@ export function DailySheetsTab({ days, onDirtyChange }: Props) {
     () => days.find((d) => d.id === activeDayId) ?? null,
     [days, activeDayId],
   );
-  const projectId = activeDay?.project_id || days[0]?.project_id || "";
 
   // ── Load sheet for the active day ────────────────────────────────────
   const loadSheet = useCallback(async () => {
@@ -210,6 +221,7 @@ export function DailySheetsTab({ days, onDirtyChange }: Props) {
       // Seed Day Details from the freshly-loaded sheet + day.
       const matchingDay = days.find((d) => d.id === activeDayId);
       setDayLocation(matchingDay?.location ?? "");
+      setShootDate(matchingDay?.shoot_date ?? "");
       setShootStart(s.shoot_start_time ?? "");
       setPackUp(s.pack_up_time ?? "");
       setDirty(false);
@@ -311,6 +323,7 @@ export function DailySheetsTab({ days, onDirtyChange }: Props) {
     pack_up_time: packUpRef.current || null,
     notes: sheet?.notes ?? null,
     shoot_day_location: dayLocationRef.current ?? "",
+    shoot_date: shootDateRef.current || null,
   }), [sheet]);
 
   const hydrateFromSheet = useCallback((updated: DBSSheet) => {
@@ -331,7 +344,7 @@ export function DailySheetsTab({ days, onDirtyChange }: Props) {
   // local state with the response — which would silently drop the user's
   // unsaved edits on other rows. Auto-save first when dirty so all current
   // values reach the server before the response overwrites local state.
-  const handleAddRow = useCallback(async (sectionId: string) => {
+  const handleAddRow = useCallback(async (sectionId: string, afterRowId?: string) => {
     if (!activeDayId) return;
     try {
       if (dirtyRef.current) {
@@ -340,8 +353,9 @@ export function DailySheetsTab({ days, onDirtyChange }: Props) {
           buildSavePayload(),
         );
       }
+      const qs = afterRowId ? `?after_row_id=${encodeURIComponent(afterRowId)}` : "";
       const s = await api.post<DBSSheet>(
-        `/projects/${projectId}/shoot-days/${activeDayId}/daily-budget/sections/${sectionId}/add-row`,
+        `/projects/${projectId}/shoot-days/${activeDayId}/daily-budget/sections/${sectionId}/add-row${qs}`,
         {},
       );
       hydrateFromSheet(s);
@@ -486,6 +500,62 @@ export function DailySheetsTab({ days, onDirtyChange }: Props) {
     },
     [dirty],
   );
+
+  // Create one shoot day (auto-dated on the server) + seed its sheet, then open
+  // it. The day's date/details are filled right here on the daily sheet.
+  const handleAddDay = useCallback(() => {
+    guardedRun("add a new day", async () => {
+      try {
+        const newDay = await api.post<{ id: string }>(
+          `/projects/${projectId}/shoot-schedules/${scheduleId}/days/add-single`,
+          {},
+        );
+        await onDayAdded?.();
+        setActiveDayId(newDay.id);
+        toast.success("Day added — fill in its details and sheet below");
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : "Add day failed");
+      }
+    });
+  }, [guardedRun, projectId, scheduleId, onDayAdded]);
+
+  // Delete the active shoot day (and its daily sheet). Discards any unsaved
+  // edits on it (the day is going away anyway), so it skips the dirty-guard.
+  const handleDeleteDay = useCallback(async () => {
+    if (!activeDay) return;
+    const ok = await confirm({
+      title: `Delete Day ${activeDay.day_number}?`,
+      description: `Day ${activeDay.day_number} (${activeDay.shoot_date}) and its daily sheet will be removed.`,
+      confirmLabel: "Delete",
+      tone: "destructive",
+    });
+    if (!ok) return;
+    try {
+      await api.delete(`/projects/${projectId}/shoot-days/${activeDay.id}`);
+      setDirty(false);
+      setActiveDayId(null); // auto-picks the first remaining day after refresh
+      await onDayAdded?.();
+      toast.success("Day deleted");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Delete failed");
+    }
+  }, [activeDay, confirm, projectId, onDayAdded]);
+
+  // Sections + their sub-headings (SUB_HEADER rows) — drives the hierarchical
+  // "+ Add" dropdown so a row can be added under a specific sub-heading.
+  const sectionTree = useMemo(() => {
+    return (sheet?.sections ?? [])
+      .slice()
+      .sort((a, b) => a.section_order - b.section_order)
+      .map((sec) => ({
+        id: sec.id,
+        name: sec.section_name,
+        subHeaders: rows
+          .filter((r) => r.section_name === sec.section_name && r.row_type === "SUB_HEADER")
+          .map((r) => ({ id: r.id, label: (r.description || "").trim() || "(unnamed)" }))
+          .filter((sh) => sh.label.toUpperCase() !== sec.section_name.toUpperCase()),
+      }));
+  }, [sheet, rows]);
 
   // ── Computed write-lock state ─────────────────────────────────────────
   const sheetLocked = !!activeDay?.is_locked;
@@ -669,8 +739,13 @@ export function DailySheetsTab({ days, onDirtyChange }: Props) {
   // ── Render ────────────────────────────────────────────────────────────
   if (days.length === 0) {
     return (
-      <div className="p-10 max-w-2xl mx-auto text-center text-muted-foreground text-[12px]">
-        No shoot days yet. Add days from the <strong>Schedule Index</strong> tab first.
+      <div className="p-10 max-w-2xl mx-auto text-center text-muted-foreground text-[12px] flex flex-col items-center gap-3">
+        <span>No shoot days yet.</span>
+        {canEdit && (
+          <Button size="sm" onClick={handleAddDay}>
+            <Plus size={13} /> Add day
+          </Button>
+        )}
       </div>
     );
   }
@@ -689,6 +764,12 @@ export function DailySheetsTab({ days, onDirtyChange }: Props) {
             }
           />
         ))}
+        {canEdit && (
+          <Button size="sm" variant="outline" onClick={handleAddDay}
+            className="flex-shrink-0 ml-1" title="Add a new shoot day and open its sheet">
+            <Plus size={12} /> Add day
+          </Button>
+        )}
       </div>
 
       {/* Day Details card — matches the paper-form fields the user knows.
@@ -696,7 +777,17 @@ export function DailySheetsTab({ days, onDirtyChange }: Props) {
           round-trip). Read-only for cashier once the day is locked. */}
       {activeDay && (
         <div className="px-4 py-3 border-b border-border bg-card flex-shrink-0">
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 max-w-3xl">
+          <div className="grid grid-cols-1 md:grid-cols-4 gap-3 max-w-4xl">
+            <div className="space-y-1">
+              <Label className="text-[10px] uppercase tracking-wide text-muted-foreground">Date</Label>
+              <Input
+                type="date"
+                value={shootDate}
+                onChange={(e) => { setShootDate(e.target.value); setDirty(true); }}
+                disabled={cellsLocked}
+                className="h-8 text-[12px]"
+              />
+            </div>
             <div className="space-y-1">
               <Label className="text-[10px] uppercase tracking-wide text-muted-foreground">Location</Label>
               <Input
@@ -756,6 +847,47 @@ export function DailySheetsTab({ days, onDirtyChange }: Props) {
             </span>
           )}
           <div className="ml-auto inline-flex items-center gap-2">
+            {!cellsLocked && (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button size="sm" variant="outline" className="h-7" title="Add a row to a section or sub-heading">
+                    <Plus size={11} /> Add row <ChevronDown size={10} />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-64 max-h-[60vh] overflow-y-auto">
+                  <DropdownMenuLabel className="text-[10px] uppercase tracking-wide text-muted-foreground">
+                    Add row to section / sub-heading
+                  </DropdownMenuLabel>
+                  {sectionTree.map((sec) => (
+                    <Fragment key={sec.id}>
+                      <DropdownMenuItem className="text-[12px]" onSelect={() => handleAddRow(sec.id)}>
+                        <Plus size={11} /> <span className="truncate font-medium">{sec.name}</span>
+                      </DropdownMenuItem>
+                      {sec.subHeaders.map((sh) => (
+                        <DropdownMenuItem
+                          key={sh.id}
+                          className="text-[12px] pl-7"
+                          onSelect={() => handleAddRow(sec.id, sh.id)}
+                        >
+                          <Plus size={11} />
+                          <span className="truncate text-muted-foreground">↳ {sh.label}</span>
+                        </DropdownMenuItem>
+                      ))}
+                    </Fragment>
+                  ))}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
+            {canEdit && !sheetLocked && (
+              <Button
+                size="sm" variant="outline"
+                className="h-7 text-destructive border-destructive/40 hover:bg-destructive/10 hover:text-destructive"
+                onClick={handleDeleteDay}
+                title="Delete this shoot day and its daily sheet"
+              >
+                <Trash2 size={11} /> Delete day
+              </Button>
+            )}
             <Button
               size="sm" variant="outline" className="h-7"
               onClick={() => api.download(
@@ -800,19 +932,6 @@ export function DailySheetsTab({ days, onDirtyChange }: Props) {
 
           {!cellsLocked && (
             <div className="px-4 py-2 border-t border-border bg-card flex items-center gap-2 flex-wrap flex-shrink-0">
-              <div className="flex items-center gap-1.5 flex-wrap">
-                {sheet.sections.map((sec) => (
-                  <Button
-                    key={sec.id}
-                    variant="outline"
-                    size="sm"
-                    onClick={() => handleAddRow(sec.id)}
-                    title={`Add row to ${sec.section_name}`}
-                  >
-                    <Plus size={11} /> {sec.section_name.toLowerCase().split(/\s+/)[0]}
-                  </Button>
-                ))}
-              </div>
               <div className="ml-auto flex items-center gap-2">
                 <Button
                   size="sm"

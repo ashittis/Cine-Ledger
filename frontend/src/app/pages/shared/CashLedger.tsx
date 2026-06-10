@@ -13,9 +13,8 @@ import {
 import {
   formatINR, formatINROrDash, formatINRZero, formatDate,
 } from "@/app/lib/formatters";
-import { ArrowDownToLine, ArrowUpFromLine, PlusCircle, ArrowDownUp, Wallet, Receipt } from "lucide-react";
+import { ArrowDownToLine, ArrowUpFromLine, ArrowDownUp, Wallet, Receipt } from "lucide-react";
 import { CashLedgerReleaseDialog } from "@/app/pages/shared/CashLedgerReleaseDialog";
-import { CashLedgerRequestDialog } from "@/app/pages/shared/CashLedgerRequestDialog";
 import { CashLedgerSpendDialog } from "@/app/pages/shared/CashLedgerSpendDialog";
 import { AdvancePRDialog } from "@/app/pages/shared/AdvancePRDialog";
 
@@ -61,13 +60,6 @@ interface CashPositionByCashierRow {
   cash_in_hand: string | number;
 }
 
-interface ProjectMeta {
-  id: string;
-  name: string;
-  budget_total?: number | string;
-  total_spent?: number | string;
-}
-
 interface CashierLite { id: string; name: string; }
 
 interface Props {
@@ -91,11 +83,9 @@ export function CashLedger({ role, readOnly = false }: Props) {
   const [selectedCashierId, setSelectedCashierId] = useState<string>("");
 
   const [ledger, setLedger] = useState<CashLedgerResponse | null>(null);
-  const [project, setProject] = useState<ProjectMeta | null>(null);
   const [loading, setLoading] = useState(false);
   const [sortDesc, setSortDesc] = useState(true);
   const [releaseOpen, setReleaseOpen] = useState(false);
-  const [requestOpen, setRequestOpen] = useState(false);
   const [advanceOpen, setAdvanceOpen] = useState(false);
   const [spendOpen, setSpendOpen] = useState(false);
 
@@ -109,12 +99,6 @@ export function CashLedger({ role, readOnly = false }: Props) {
 
   // Effective cashier the ledger is scoped to.
   const effectiveCashierId = isFloatHolder ? user?.id ?? "" : selectedCashierId;
-
-  // Load project (for the header + Budget Remaining card).
-  useEffect(() => {
-    if (!projectId) return;
-    api.get<ProjectMeta>(`/projects/${projectId}`).then(setProject).catch(() => {});
-  }, [projectId]);
 
   // Load list of cashiers on this project (accountant / producer / EP path).
   useEffect(() => {
@@ -158,9 +142,6 @@ export function CashLedger({ role, readOnly = false }: Props) {
   const netAdvance    = Number(summary?.net_advance ?? 0);
   const cashSpent     = Number(summary?.cash_spent ?? 0);
   const cashInHand    = Number(summary?.cash_in_hand ?? 0);
-  const budgetTotal     = Number(project?.budget_total ?? 0);
-  const projectSpent    = Number(project?.total_spent ?? 0);
-  const budgetRemaining = budgetTotal - projectSpent;
 
   const cashTone = cashInHand < 0 ? "text-danger" : cashInHand < netAdvance * 0.2 ? "text-warning" : "text-success";
 
@@ -200,10 +181,6 @@ export function CashLedger({ role, readOnly = false }: Props) {
                   title="Log a cash spent from your float (informational — doesn't reduce movie budget)">
                   <Receipt size={13} strokeWidth={1.5} /> Add Cash Spent
                 </Button>
-                <Button size="sm" variant="outline" className="gap-1.5"
-                  onClick={() => setRequestOpen(true)}>
-                  <PlusCircle size={13} strokeWidth={1.5} /> Request Funds
-                </Button>
               </>
             )}
             {canRelease && cashiers.length > 0 && effectiveCashierId && (
@@ -239,79 +216,48 @@ export function CashLedger({ role, readOnly = false }: Props) {
         </div>
       )}
 
-      {/* Summary cards — Cash position (Plane B) and Budget context (Plane A)
-         are deliberately split into separate clusters with distinct headings
-         so a reader cannot confuse a released-cash figure with a budget figure. */}
-      <div className="px-6 py-4 border-b border-border bg-secondary/30 flex flex-col gap-3 flex-shrink-0">
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {/* Cash position cluster — Released / (Returned) / Cash in Hand.
-             Returned tile only renders if there have been returns, so the
-             default 3-up layout collapses to 2-up cleanly. */}
-          <div className="rounded-lg border border-border bg-card p-3">
-            <p className="text-[10px] uppercase tracking-[0.06em] text-muted-foreground font-semibold mb-2">
-              Cash position (cashier's float)
-            </p>
-            <div className={`grid ${totalReturned > 0 ? "grid-cols-3" : "grid-cols-2"} gap-3`}>
+      {/* Cash position (Plane B) — the cashier's float, shown big. */}
+      <div className="px-6 py-5 border-b border-border bg-secondary/30 flex flex-col gap-3 flex-shrink-0">
+        <div className="rounded-xl border border-border bg-card p-6">
+          <p className="text-[13px] uppercase tracking-[0.06em] text-muted-foreground font-semibold mb-4">
+            Cash position (cashier's float)
+          </p>
+          <div className={`grid ${totalReturned > 0 ? "grid-cols-3" : "grid-cols-2"} gap-8`}>
+            <SummaryTile
+              label="Released"
+              value={formatINRZero(grossReleased)}
+              tone="text-foreground"
+              icon={<ArrowDownToLine size={14} strokeWidth={1.5} />}
+              big
+            />
+            {totalReturned > 0 && (
               <SummaryTile
-                label="Released"
-                value={formatINRZero(grossReleased)}
-                tone="text-foreground"
-                icon={<ArrowDownToLine size={12} strokeWidth={1.5} />}
+                label="Returned"
+                value={formatINRZero(totalReturned)}
+                tone="text-warning"
+                icon={<ArrowUpFromLine size={14} strokeWidth={1.5} />}
+                big
               />
-              {totalReturned > 0 && (
-                <SummaryTile
-                  label="Returned"
-                  value={formatINRZero(totalReturned)}
-                  tone="text-warning"
-                  icon={<ArrowUpFromLine size={12} strokeWidth={1.5} />}
-                />
-              )}
-              <SummaryTile
-                label="Cash in Hand"
-                value={formatINRZero(cashInHand)}
-                tone={cashTone}
-                emphasized
-              />
-            </div>
-            {cashSpent > 0 && (
-              <p className="text-[10px] text-muted-foreground mt-1.5 font-mono">
-                spent in cash: {formatINRZero(cashSpent)}
-                {netAdvance > 0 && ` of ${formatINRZero(netAdvance)} net advance`}
-              </p>
             )}
+            <SummaryTile
+              label="Cash in Hand"
+              value={formatINRZero(cashInHand)}
+              tone={cashTone}
+              big
+              emphasized
+            />
           </div>
-
-          {/* Budget context cluster — visually distinct, labelled separately. */}
-          <div className="rounded-lg border border-border bg-card p-3">
-            <p className="text-[10px] uppercase tracking-[0.06em] text-muted-foreground font-semibold mb-2">
-              Budget context (project-wide)
+          {cashSpent > 0 && (
+            <p className="text-[12px] text-muted-foreground mt-3 font-mono">
+              spent in cash: {formatINRZero(cashSpent)}
+              {netAdvance > 0 && ` of ${formatINRZero(netAdvance)} net advance`}
             </p>
-            <div className="grid grid-cols-3 gap-3">
-              <SummaryTile
-                label="Budget Total"
-                value={formatINRZero(budgetTotal)}
-                tone="text-foreground"
-                muted
-              />
-              <SummaryTile
-                label="Project Spent"
-                value={formatINRZero(projectSpent)}
-                tone="text-foreground"
-              />
-              <SummaryTile
-                label="Budget Remaining"
-                value={formatINRZero(budgetRemaining)}
-                tone={budgetRemaining < 0 ? "text-danger" : "text-foreground"}
-                emphasized
-              />
-            </div>
-          </div>
+          )}
         </div>
         <p className="text-[10px] text-muted-foreground leading-tight">
           <span className="font-semibold">Cash position</span> tracks the float held by this cashier
           (cash released by accountant − CASH-mode spends).
           Bank/UPI/cheque spends count toward budget but <span className="font-semibold">never</span> drain the cashier's pocket.
-          <span className="font-semibold"> Budget context</span> tracks the project's overall consumption — separate plane.
         </p>
       </div>
 
@@ -460,14 +406,6 @@ export function CashLedger({ role, readOnly = false }: Props) {
         />
       )}
       {canRequest && (
-        <CashLedgerRequestDialog
-          open={requestOpen}
-          onClose={() => setRequestOpen(false)}
-          projectId={projectId}
-          onSaved={() => { setRequestOpen(false); loadLedger(); }}
-        />
-      )}
-      {canRequest && (
         <AdvancePRDialog
           open={advanceOpen}
           onClose={() => setAdvanceOpen(false)}
@@ -487,7 +425,7 @@ export function CashLedger({ role, readOnly = false }: Props) {
 }
 
 function SummaryTile({
-  label, value, tone, icon, emphasized, muted,
+  label, value, tone, icon, emphasized, muted, big,
 }: {
   label: string;
   value: string;
@@ -495,13 +433,17 @@ function SummaryTile({
   icon?: React.ReactNode;
   emphasized?: boolean;
   muted?: boolean;
+  big?: boolean;
 }) {
+  const valueSize = big
+    ? (emphasized ? "text-3xl font-bold" : "text-2xl font-semibold")
+    : (emphasized ? "text-[15px] font-semibold" : "text-[13px] font-medium");
   return (
     <div>
-      <p className="text-[10px] uppercase tracking-[0.04em] text-muted-foreground font-medium flex items-center gap-1">
+      <p className={`uppercase tracking-[0.04em] text-muted-foreground font-medium flex items-center gap-1 ${big ? "text-[12px] mb-1" : "text-[10px]"}`}>
         {icon}{label}
       </p>
-      <p className={`font-mono tabular-nums ${emphasized ? "text-[15px] font-semibold" : "text-[13px] font-medium"} ${muted ? "text-muted-foreground" : tone}`}>
+      <p className={`font-mono tabular-nums ${valueSize} ${muted ? "text-muted-foreground" : tone}`}>
         {value}
       </p>
     </div>

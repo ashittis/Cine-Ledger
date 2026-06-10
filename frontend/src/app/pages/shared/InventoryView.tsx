@@ -20,6 +20,10 @@ import { Plus, Save, Trash2, Upload, Loader2, FileText, X, PackagePlus, Clock } 
 const num = (v: unknown) => (v === null || v === undefined || v === "" ? 0 : Number(v) || 0);
 const round2 = (n: number) => Math.round(n * 100) / 100;
 const fmtPlain = (v: number | null) => (v === null || v === undefined ? "" : String(round2(Number(v))));
+// Money cells: Indian (lakh/crore) comma grouping, up to 2 decimals. Used for
+// price/amount columns only — counts and percentages keep fmtPlain.
+const fmtMoney = (v: number | null) =>
+  v === null || v === undefined ? "" : new Intl.NumberFormat("en-IN", { maximumFractionDigits: 2 }).format(round2(Number(v)));
 
 // Same GST slabs as the PR sheet.
 const CGST_OPTS = [0, 2.5, 6, 9, 14];
@@ -465,14 +469,14 @@ export function InventoryView() {
     { key: "no_of_units", header: "No. of Units", type: "number", width: 120, placeholder: "0" },
     { key: "total_units", header: "Total Units", type: "computed", width: 110, format: fmtPlain, compute: (r) => unitTotals.get(unitKey(r.unit)) ?? 0, cellClass: "font-semibold" },
     { key: "rate", header: "Rate of Unit", type: "number", width: 130, placeholder: "0" },
-    { key: "price", header: "Price", type: "computed", width: 130, format: fmtPlain, compute: (r) => priceOf(r) },
+    { key: "price", header: "Price", type: "computed", width: 130, format: fmtMoney, compute: (r) => priceOf(r) },
     { key: "cgst_rate", header: "CGST %", type: "select", width: 90, numeric: true, placeholder: "0", options: () => CGST_OPTS },
-    { key: "cgst_amount", header: "CGST Amount", type: "computed", width: 120, format: fmtPlain, compute: cgstAmtOf },
+    { key: "cgst_amount", header: "CGST Amount", type: "computed", width: 120, format: fmtMoney, compute: cgstAmtOf },
     { key: "sgst_rate", header: "SGST %", type: "select", width: 90, numeric: true, placeholder: "0", options: () => CGST_OPTS },
-    { key: "sgst_amount", header: "SGST Amount", type: "computed", width: 120, format: fmtPlain, compute: sgstAmtOf },
+    { key: "sgst_amount", header: "SGST Amount", type: "computed", width: 120, format: fmtMoney, compute: sgstAmtOf },
     { key: "igst_rate", header: "IGST %", type: "select", width: 90, numeric: true, placeholder: "0", options: () => IGST_OPTS },
-    { key: "igst_amount", header: "IGST Amount", type: "computed", width: 120, format: fmtPlain, compute: igstAmtOf },
-    { key: "total_price", header: "Total Price", type: "computed", width: 140, format: fmtPlain, compute: (r) => totalPriceOf(r), cellClass: "font-semibold" },
+    { key: "igst_amount", header: "IGST Amount", type: "computed", width: 120, format: fmtMoney, compute: igstAmtOf },
+    { key: "total_price", header: "Total Price", type: "computed", width: 140, format: fmtMoney, compute: (r) => totalPriceOf(r), cellClass: "font-semibold" },
     { key: "note", header: "Remarks", type: "text", width: 200, placeholder: "Remarks…" },
     { key: "bank_account_name", header: "Beneficiary Account Name", type: "text", width: 210 },
     { key: "bank_account_number", header: "Beneficiary Account Number", type: "text", width: 220 },
@@ -489,19 +493,26 @@ export function InventoryView() {
       ) },
   ], [taxonomy, renderDocCell, onDeleteRow, unitTotals]);
 
+  // Register tab omits "Total Units" — that running per-item total is only
+  // meaningful once items are saved (Registered items / Item list tabs).
+  const registerColumns = useMemo<SheetColumn<InvRow>[]>(
+    () => columns.filter((c) => c.key !== "total_units"),
+    [columns],
+  );
+
   // Read-only column set for the Item List tab (merged, item-centric view).
   const itemColumns = useMemo<SheetColumn<ItemAgg>[]>(() => [
     { key: "unit", header: "Unit / Description", type: "text", width: 440, locked: () => true, cellClass: "font-semibold" },
     { key: "total_units", header: "Total Units", type: "computed", width: 110, format: fmtPlain, compute: (r) => r.units, cellClass: "font-semibold" },
-    { key: "rate", header: "Rate of Unit", type: "computed", width: 130, format: fmtPlain, compute: (r) => r.rate },
-    { key: "price", header: "Price", type: "computed", width: 130, format: fmtPlain, compute: (r) => r.price },
+    { key: "rate", header: "Rate of Unit", type: "computed", width: 130, format: fmtMoney, compute: (r) => r.rate },
+    { key: "price", header: "Price", type: "computed", width: 130, format: fmtMoney, compute: (r) => r.price },
     { key: "cgst_rate", header: "CGST %", type: "computed", width: 90, format: fmtPlain, compute: (r) => r.cgst_rate },
-    { key: "cgst_amount", header: "CGST Amount", type: "computed", width: 120, format: fmtPlain, compute: (r) => r.cgst_amount },
+    { key: "cgst_amount", header: "CGST Amount", type: "computed", width: 120, format: fmtMoney, compute: (r) => r.cgst_amount },
     { key: "sgst_rate", header: "SGST %", type: "computed", width: 90, format: fmtPlain, compute: (r) => r.sgst_rate },
-    { key: "sgst_amount", header: "SGST Amount", type: "computed", width: 120, format: fmtPlain, compute: (r) => r.sgst_amount },
+    { key: "sgst_amount", header: "SGST Amount", type: "computed", width: 120, format: fmtMoney, compute: (r) => r.sgst_amount },
     { key: "igst_rate", header: "IGST %", type: "computed", width: 90, format: fmtPlain, compute: (r) => r.igst_rate },
-    { key: "igst_amount", header: "IGST Amount", type: "computed", width: 120, format: fmtPlain, compute: (r) => r.igst_amount },
-    { key: "total_price", header: "Total Price", type: "computed", width: 140, format: fmtPlain, compute: (r) => r.total_price, cellClass: "font-semibold" },
+    { key: "igst_amount", header: "IGST Amount", type: "computed", width: 120, format: fmtMoney, compute: (r) => r.igst_amount },
+    { key: "total_price", header: "Total Price", type: "computed", width: 140, format: fmtMoney, compute: (r) => r.total_price, cellClass: "font-semibold" },
     { key: "note", header: "Remarks", type: "text", width: 240, locked: () => true },
   ], []);
 
@@ -542,7 +553,7 @@ export function InventoryView() {
             </Button>
           </div>
           <div className="flex-1 min-h-0">
-            <EditableSheet<InvRow> columns={columns} rows={draftRows} rowKey={(r) => r._key} onCellChange={onCellChange} storageKey="inventory-register-v3" />
+            <EditableSheet<InvRow> columns={registerColumns} rows={draftRows} rowKey={(r) => r._key} onCellChange={onCellChange} storageKey="inventory-register-v4" />
           </div>
         </TabsContent>
 
