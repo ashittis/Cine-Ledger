@@ -640,14 +640,9 @@ export function DailySheetsTab({ days, projectId, scheduleId, onDayAdded, onDirt
       },
     ];
 
-    // The actions column has two distinct render modes:
-    //   - Editable mode (sheet writable for this user): CS link toggle,
-    //     Mark N/A, Delete (custom rows only).
-    //   - Correction mode (accountant + locked / submitted): just the
-    //     "Correct" wrench button.
-    // We always include the column when EITHER mode is active, then choose
-    // per row what to render based on state.
-    const showActions = !cellsLocked || canCorrect;
+    // Column H (the per-row actions column: CS-link / Not-Applicable / Correct /
+    // Delete) is hidden per request — kept out of the sheet by not pushing it.
+    const showActions: boolean = false;
     if (showActions) {
       cols.push({
         key: "_actions", header: "", type: "action", width: 96,

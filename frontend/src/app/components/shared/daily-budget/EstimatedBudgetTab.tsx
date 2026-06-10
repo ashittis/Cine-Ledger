@@ -492,7 +492,7 @@ export function EstimatedBudgetTab({
         format: (v) => fmtINR(typeof v === "number" ? v : null),
       },
       {
-        key: "given_total", header: "GIVEN", type: "action", width: 130,
+        key: "given_total", header: "SPENT", type: "action", width: 130,
         render: (r) => {
           if (r.row_type !== "DATA") {
             return null;
@@ -643,7 +643,7 @@ export function EstimatedBudgetTab({
           <button
             type="button"
             onClick={() => toast(
-              `${out.unlinked_daily_count} daily row(s) have no estimated link. Their amounts contribute to each day's TOTAL AMOUNT but NOT to any GIVEN/REMAINING here. Open a Daily Sheet → use the row's Link dropdown to attach an estimated row.`,
+              `${out.unlinked_daily_count} daily row(s) have no estimated link. Their amounts contribute to each day's TOTAL AMOUNT but NOT to any SPENT/REMAINING here. Open a Daily Sheet → use the row's Link dropdown to attach an estimated row.`,
               { duration: 8000 },
             )}
             className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded border border-amber-300 bg-amber-50 text-amber-800 text-[10px] uppercase tracking-wide hover:bg-amber-100"
@@ -769,7 +769,7 @@ export function EstimatedBudgetTab({
           </span>
         </div>
         <div className="flex items-center gap-2">
-          <span className="uppercase tracking-wide text-muted-foreground">Given</span>
+          <span className="uppercase tracking-wide text-muted-foreground">Spent</span>
           <span className="font-mono tabular-nums text-muted-foreground">
             {fmtINRZero(out.grand_given)}
           </span>
@@ -955,7 +955,7 @@ function GivenHistoryPopover({
               <tfoot className="bg-secondary/30 border-t-2 border-border">
                 <tr>
                   <td colSpan={2} className="px-3 py-1.5 uppercase text-[10px] font-bold tracking-wide">
-                    Total Given
+                    Total Spent
                   </td>
                   <td className="px-3 py-1.5 text-right font-mono tabular-nums font-bold">
                     {new Intl.NumberFormat("en-IN", {

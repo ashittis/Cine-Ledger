@@ -405,7 +405,7 @@ export function VendorRegistrationPage() {
     { key: "_pan_aadhar_portal", header: "Check Link (Portal)", type: "action", width: 160,
       render: () => (
         <a
-          href="https://eportal.incometax.gov.in/iec/foservices/#/pre-login/bl-link-aadhaar-landing"
+          href="https://eportal.incometax.gov.in/iec/foservices/#/pre-login/link-aadhaar-status"
           target="_blank"
           rel="noopener noreferrer"
           title="Open the Income-Tax portal to check the PAN–Aadhar link status, then set it in the next column"
@@ -467,7 +467,7 @@ export function VendorRegistrationPage() {
               rows={draftRows}
               rowKey={(r) => r._key}
               onCellChange={onCellChange}
-              storageKey="vendor-registration-new-v2"
+              storageKey="vendor-registration-new-v3"
             />
           </div>
         </TabsContent>
@@ -489,7 +489,7 @@ export function VendorRegistrationPage() {
               rows={savedRows}
               rowKey={(r) => r._key}
               onCellChange={onCellChange}
-              storageKey="vendor-registration-v3"
+              storageKey="vendor-registration-v4"
             />
           )}
         </TabsContent>
