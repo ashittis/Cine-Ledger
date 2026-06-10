@@ -76,6 +76,7 @@ export function SearchResultsTable({
         <thead className="sticky top-0 z-10 bg-card">
           <tr className="border-b border-border text-[10px] uppercase tracking-[0.04em] text-muted-foreground">
             <th className="px-3 py-2 text-left">PR No.</th>
+            <th className="px-3 py-2 text-left">Code</th>
             <th className="px-3 py-2 text-left">Date</th>
             <th className="px-3 py-2 text-left">Vendor Name</th>
             <th className="px-3 py-2 text-left">Head of Expense</th>
@@ -84,7 +85,6 @@ export function SearchResultsTable({
             <th className="px-3 py-2 text-right">GST</th>
             <th className="px-3 py-2 text-right">TDS</th>
             <th className="px-3 py-2 text-right">Net Amount</th>
-            <th className="px-3 py-2 text-left">Code</th>
             <th className="px-3 py-2 text-left">Bill Copy</th>
             <th className="px-3 py-2 text-left">Agreement Copy</th>
             <th className="px-3 py-2 text-left">Aadhar/GST Copy</th>
@@ -106,6 +106,7 @@ export function SearchResultsTable({
               <td className="px-3 py-2 font-mono tabular-nums text-muted-foreground">
                 {e.payment_req_no ? formatPrNumber(e.payment_req_no) : formatEntryNumber(e.entry_number)}
               </td>
+              <td className="px-3 py-2 font-mono text-muted-foreground">{e.code || "—"}</td>
               <td className="px-3 py-2 text-muted-foreground">{formatDate(e.entry_date)}</td>
               <td className="px-3 py-2 font-medium text-foreground">{e.vendor_name || e.particular_name || "—"}</td>
               <td className="px-3 py-2">{e.head_of_expense || "—"}</td>
@@ -114,7 +115,6 @@ export function SearchResultsTable({
               <td className="px-3 py-2 text-right tabular-nums">{num(e.gst_amount)}</td>
               <td className="px-3 py-2 text-right tabular-nums">{num(e.tds_amount)}</td>
               <td className="px-3 py-2 text-right tabular-nums font-semibold">{num(e.net_payable)}</td>
-              <td className="px-3 py-2 font-mono text-muted-foreground">{e.code || "—"}</td>
               <td className="px-3 py-2" onClick={(ev) => ev.stopPropagation()}>{docCell(e, "bill_copy")}</td>
               <td className="px-3 py-2" onClick={(ev) => ev.stopPropagation()}>{docCell(e, "agreement_copy")}</td>
               <td className="px-3 py-2" onClick={(ev) => ev.stopPropagation()}>{docCell(e, "aadhar_gst_copy")}</td>
