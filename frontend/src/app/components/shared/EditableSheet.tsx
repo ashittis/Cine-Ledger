@@ -60,6 +60,10 @@ interface Props<R> {
   rowsReorderable?: boolean;
   onRowsReorder?: (next: R[]) => void;
   sectionOf?: (row: R) => string | null;
+  /** View-only mode: no cell is editable and all keyboard/paste/fill/delete
+   * mutations are suppressed (copy + selection stay enabled). Used to give
+   * non-editing roles (CEO, Financial Controller, …) a locked read-only grid. */
+  readOnly?: boolean;
 }
 
 // `widthOverrides` holds ONLY columns the user has dragged to resize — never
@@ -115,7 +119,7 @@ const inRange = (ri: number, ci: number, r?: CellRange | null) =>
 function EditableSheetInner<R extends Record<string, any>>(
   {
     columns, rows, rowKey, onCellChange,
-    storageKey, rowsReorderable, onRowsReorder, sectionOf,
+    storageKey, rowsReorderable, onRowsReorder, sectionOf, readOnly,
   }: Props<R>,
   ref: React.ForwardedRef<SheetHandle>,
 ) {
@@ -199,12 +203,13 @@ function EditableSheetInner<R extends Record<string, any>>(
   }, [rows]);
 
   const isEditableCell = useCallback((ri: number, ci: number) => {
+    if (readOnly) return false;
     const r = rows[ri]; const c = orderedColumns[ci];
     if (!r || !c) return false;
     if (c.type === "computed" || c.type === "action") return false;
     if (c.locked?.(r)) return false;
     return true;
-  }, [rows, orderedColumns]);
+  }, [rows, orderedColumns, readOnly]);
 
   const focusCell = useCallback((ri: number, ci: number) => {
     const key = cellKey(ri, ci);
@@ -234,12 +239,15 @@ function EditableSheetInner<R extends Record<string, any>>(
   }, []);
 
   const wrappedCellChange = useCallback((rk: ReturnType<Props<R>["rowKey"]>, field: string, value: unknown) => {
+    // View-only grid: swallow every mutation (inline edit, paste, fill-down,
+    // drag-fill, delete-key all funnel through here).
+    if (readOnly) return;
     // Look up "before" from the current rows so undo can restore it.
     const r = rows.find((x) => rowKey(x) === rk);
     const before = r ? (r as any)[field] : undefined;
     recordChange(rk, field, before, value);
     onCellChange(rk, field, value);
-  }, [rows, rowKey, onCellChange, recordChange]);
+  }, [rows, rowKey, onCellChange, recordChange, readOnly]);
 
   const undo = useCallback(() => {
     if (histPtr.current === 0) return;

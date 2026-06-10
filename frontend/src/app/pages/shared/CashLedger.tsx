@@ -66,7 +66,7 @@ interface Props {
   /** Drives which role-specific actions render and the back link.
    * v4 rename: "cashier" → "accountant" (per-project float-holder),
    * "accountant" → "accounts_team" (HO finance verifier). */
-  role: "accountant" | "accounts_team" | "producer" | "executive_producer";
+  role: "accountant" | "accounts_team" | "producer" | "executive_producer" | "ceo" | "finance_controller";
   /** When true, hides all action buttons (release / request). */
   readOnly?: boolean;
 }
@@ -90,12 +90,14 @@ export function CashLedger({ role, readOnly = false }: Props) {
   const [spendOpen, setSpendOpen] = useState(false);
 
   // Map role → role-home URL segment. Most roles match their slug; EP uses "ep";
-  // accounts_team uses kebab-case "accounts-team" in the URL.
+  // accounts_team / finance_controller use kebab-case in the URL.
   const backHref = role === "executive_producer"
     ? "/ep"
     : role === "accounts_team"
       ? "/accounts-team"
-      : `/${role}`;
+      : role === "finance_controller"
+        ? "/finance-controller"
+        : `/${role}`;
 
   // Effective cashier the ledger is scoped to.
   const effectiveCashierId = isFloatHolder ? user?.id ?? "" : selectedCashierId;

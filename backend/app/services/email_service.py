@@ -33,6 +33,7 @@ def send_invite_email(
         return False
 
     subject = f"You have been invited to join Cine Ledger as {role_label}"
+    login_url = (settings.FRONTEND_URL or "https://cineledger.duckdns.org").rstrip("/") + "/"
     body = f"""
 <html>
 <body style="margin:0;padding:0;background:#f6f8fa;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif">
@@ -86,6 +87,24 @@ def send_invite_email(
           <p style="margin:0 0 20px;font-size:13px;color:#656d76">
             For security, please change your password immediately after your first login.
           </p>
+
+          <!-- Login link -->
+          <table width="100%" cellpadding="0" cellspacing="0"
+            style="background:#f6f8fa;border:1px solid #d0d7de;border-radius:6px;margin-bottom:24px">
+            <tr>
+              <td style="padding:16px">
+                <p style="margin:0 0 6px;font-size:11px;font-weight:600;color:#656d76;text-transform:uppercase;letter-spacing:.08em">
+                  Log in through this link
+                </p>
+                <a href="{login_url}" style="font-size:14px;color:#0052CC;font-weight:600;text-decoration:none;word-break:break-all">
+                  {login_url}
+                </a>
+                <p style="margin:8px 0 0;font-size:12px;color:#656d76">
+                  Open the link above and sign in with the credentials shown above.
+                </p>
+              </td>
+            </tr>
+          </table>
 
           <!-- CTA button -->
           <table cellpadding="0" cellspacing="0" style="margin-bottom:24px">

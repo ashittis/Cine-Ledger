@@ -169,14 +169,24 @@ const buildBody = (r: InvRow): Record<string, unknown> => ({
 const canCreate = (r: InvRow) =>
   !!r.head_of_expense && !!r.sub_head_of_expense && !!r.particular_name.trim();
 
+// Roles allowed to register/edit inventory. Everyone else (CEO, Financial
+// Controller, producer, EP, audit) gets a read-only view of the registry.
+const INVENTORY_EDIT_ROLES = new Set(["accountant", "accounts_team", "admin"]);
+
 export function InventoryView() {
   const { user } = useAuth();
   const confirm = useConfirm();
   const { projectId } = useParams() as { projectId: string };
-  const backHref = user?.role === "accounts_team" ? "/accounts-team" : "/accountant";
+  const canEdit = !!user && INVENTORY_EDIT_ROLES.has(user.role);
+  const backHref =
+    user?.role === "accounts_team" ? "/accounts-team"
+    : user?.role === "ceo" ? "/ceo"
+    : user?.role === "finance_controller" ? "/finance-controller"
+    : "/accountant";
   const taxonomy = useProjectTaxonomy(projectId);
 
-  const [tab, setTab] = useState<string>("register");
+  // Viewers have no draft/register tab — open straight on the registered list.
+  const [tab, setTab] = useState<string>(canEdit ? "register" : "list");
   const [savedRows, setSavedRows] = useState<InvRow[]>([]);
   const [draftRows, setDraftRows] = useState<InvRow[]>(() => Array.from({ length: 5 }, blankRow));
   const [loading, setLoading] = useState(true);
@@ -413,13 +423,17 @@ export function InventoryView() {
             className="text-emerald-700 hover:underline text-[12px] font-medium inline-flex items-center gap-1">
             <FileText size={12} /> View
           </button>
-          <button type="button" onClick={() => deleteDoc(row, doc)} title="Remove"
-            className="text-muted-foreground hover:text-destructive">
-            <X size={12} />
-          </button>
+          {canEdit && (
+            <button type="button" onClick={() => deleteDoc(row, doc)} title="Remove"
+              className="text-muted-foreground hover:text-destructive">
+              <X size={12} />
+            </button>
+          )}
         </span>
       );
     }
+    // View-only: nothing to upload, just show a placeholder for the empty slot.
+    if (!canEdit) return <span className="text-muted-foreground/40">—</span>;
     // Draft row without an id yet: let the user pick a file now; it is queued
     // and uploaded once the row is saved (via "Save all") and gets an id.
     if (!row.id) {
@@ -453,9 +467,9 @@ export function InventoryView() {
           onChange={(e) => { const f = e.target.files?.[0]; if (f) void uploadDoc(row, docType, f); e.target.value = ""; }} />
       </label>
     );
-  }, [busyDoc, deleteDoc, uploadDoc, queuedTick]);
+  }, [busyDoc, deleteDoc, uploadDoc, queuedTick, canEdit]);
 
-  const columns = useMemo<SheetColumn<InvRow>[]>(() => [
+  const columns = useMemo<SheetColumn<InvRow>[]>(() => ([
     { key: "code", header: "Code", type: "text", width: 100, locked: () => true, cellClass: "font-mono text-[12px] text-muted-foreground" },
     { key: "particular_name", header: "Vendor Name", type: "text", width: 200, placeholder: "Vendor name…", cellClass: "font-semibold" },
     { key: "head_of_expense", header: "Head of Expenses", type: "select", width: 190, placeholder: "Select head…", options: () => taxonomy.heads,
@@ -497,7 +511,7 @@ export function InventoryView() {
           <Trash2 size={14} />
         </button>
       ) },
-  ], [taxonomy, renderDocCell, onDeleteRow, unitTotals]);
+  ] as SheetColumn<InvRow>[]).filter((c) => canEdit || c.key !== "_actions"), [taxonomy, renderDocCell, onDeleteRow, unitTotals, canEdit]);
 
   // Register tab omits "Total Units" — that running per-item total is only
   // meaningful once items are saved (Registered items / Item list tabs).
@@ -531,16 +545,20 @@ export function InventoryView() {
         projectId={projectId}
         backHref={backHref}
         actions={
-          <Button size="sm" disabled={savingList} onClick={flushAndSave}>
-            <Save size={14} strokeWidth={1.5} /> {savingList ? "Saving…" : "Save all"}
-          </Button>
+          canEdit ? (
+            <Button size="sm" disabled={savingList} onClick={flushAndSave}>
+              <Save size={14} strokeWidth={1.5} /> {savingList ? "Saving…" : "Save all"}
+            </Button>
+          ) : null
         }
       />
 
       <Tabs value={tab} onValueChange={(v) => { setTab(v); if (v === "list" || v === "items") load(); }} className="flex-1 min-h-0 flex flex-col">
         <div className="px-6 pt-3 border-b bg-card flex-shrink-0">
           <TabsList className="bg-transparent gap-1">
-            <TabsTrigger value="register" className="text-[13px]"><PackagePlus size={14} className="mr-1.5" /> Register item</TabsTrigger>
+            {canEdit && (
+              <TabsTrigger value="register" className="text-[13px]"><PackagePlus size={14} className="mr-1.5" /> Register item</TabsTrigger>
+            )}
             <TabsTrigger value="list" className="text-[13px]">
               Registered items
               <span className="ml-1.5 text-[11px] text-muted-foreground font-mono tabular-nums">{savedRows.length}</span>
@@ -562,7 +580,7 @@ export function InventoryView() {
             </Button>
           </div>
           <div className="flex-1 min-h-0">
-            <EditableSheet<InvRow> columns={registerColumns} rows={draftRows} rowKey={(r) => r._key} onCellChange={onCellChange} storageKey="inventory-register-v5" />
+            <EditableSheet<InvRow> columns={registerColumns} rows={draftRows} rowKey={(r) => r._key} onCellChange={onCellChange} readOnly={!canEdit} storageKey="inventory-register-v5" />
           </div>
         </TabsContent>
 
@@ -577,7 +595,7 @@ export function InventoryView() {
               </Button>
             </div>
           ) : (
-            <EditableSheet<InvRow> columns={columns} rows={savedRows} rowKey={(r) => r._key} onCellChange={onCellChange} storageKey="inventory-list-v4" />
+            <EditableSheet<InvRow> columns={columns} rows={savedRows} rowKey={(r) => r._key} onCellChange={onCellChange} readOnly={!canEdit} storageKey="inventory-list-v4" />
           )}
         </TabsContent>
 

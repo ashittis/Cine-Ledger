@@ -82,9 +82,10 @@ function buildModel(
       to: `/${roleSeg}`, label: "All Projects", icon: ChevronLeft, end: true,
     };
 
-    // Chain reviewer roles (producer / EP / audit / FC / CEO) review PRs
-    // project-by-project — inside a project they only get the PR Inbox.
-    const CHAIN_SEGS = new Set(["producer", "ep", "audit", "finance-controller", "ceo"]);
+    // Chain reviewer roles (producer / EP / audit) review PRs project-by-project
+    // — inside a project they only get the PR Inbox. CEO + Financial Controller
+    // get the full accountant-style surface below, but view-only (see isViewer).
+    const CHAIN_SEGS = new Set(["producer", "ep", "audit"]);
     if (CHAIN_SEGS.has(roleSeg)) {
       return {
         backLink,
@@ -116,12 +117,22 @@ function buildModel(
     // Preserve that behaviour by routing each role's `base` link through
     // the matching group.
     const isAccountsTeam = roleSeg === "accounts-team";
+    // CEO / Financial Controller see the same screens but purely as viewers:
+    // no "New Payment Requisition" create action, and their project landing is
+    // the PR Inbox (not Budget Breakdown), so Budget Breakdown links explicitly.
+    const isViewer = roleSeg === "ceo" || roleSeg === "finance-controller";
     // PR Inbox link stays inside the project so the project sidebar persists
     // (a project-scoped route under .../projects/[id]/inbox renders the same
     // inbox filtered to this project). A global ?project_id link would drop the
     // user back to the bare cross-project nav.
     const prInboxHref = `${base}/inbox`;
-    const executeItems: NavItem[] = isAccountsTeam
+    const executeItems: NavItem[] = isViewer
+      ? [
+          { to: prInboxHref, label: "PR Inbox", icon: Inbox },
+          { to: `${base}/pending-pr`, label: "Pending PR", icon: Hourglass },
+          { to: `${base}/assets`, label: "PR Sheets", icon: FolderOpen },
+        ]
+      : isAccountsTeam
       ? [
           { to: base, label: "New Payment Requisition", icon: FileSpreadsheet, end: true },
           { to: prInboxHref, label: "PR Inbox", icon: Inbox },
@@ -135,7 +146,7 @@ function buildModel(
           { to: `${base}/assets`, label: "PR Sheets", icon: FolderOpen },
         ];
 
-    const trackItems: NavItem[] = isAccountsTeam
+    const trackItems: NavItem[] = (isAccountsTeam || isViewer)
       ? [
           { to: `${base}/breakdown`, label: "Budget Breakdown", icon: Layers },
         ]

@@ -7,7 +7,9 @@ class ProjectCreate(BaseModel):
     name: str
     code: str
     regulation_number: int = 1
-    budget_total: Decimal
+    # Optional at creation — admins set the project up first and fill the total
+    # budget later via Edit Project. Defaults to 0.
+    budget_total: Decimal = Decimal(0)
     production_house_name: str = ""
     accountant_email: str = ""
 

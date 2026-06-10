@@ -126,14 +126,24 @@ const buildBody = (r: VendorRow): Record<string, unknown> => ({
 const canCreate = (r: VendorRow) =>
   !!r.head_of_expense && !!r.sub_head_of_expense && !!r.particular_name.trim();
 
+// Roles allowed to register/edit vendors. Everyone else (CEO, Financial
+// Controller, producer, EP, audit) gets a read-only view of the registry.
+const VENDOR_EDIT_ROLES = new Set(["accountant", "accounts_team", "admin"]);
+
 export function VendorRegistrationPage() {
   const { user } = useAuth();
   const confirm = useConfirm();
   const { projectId } = useParams() as { projectId: string };
-  const backHref = user?.role === "accounts_team" ? "/accounts-team" : "/accountant";
+  const canEdit = !!user && VENDOR_EDIT_ROLES.has(user.role);
+  const backHref =
+    user?.role === "accounts_team" ? "/accounts-team"
+    : user?.role === "ceo" ? "/ceo"
+    : user?.role === "finance_controller" ? "/finance-controller"
+    : "/accountant";
   const taxonomy = useProjectTaxonomy(projectId);
 
-  const [tab, setTab] = useState<string>("register");
+  // Viewers have no draft/register tab — open straight on the registered list.
+  const [tab, setTab] = useState<string>(canEdit ? "register" : "list");
   const [savedRows, setSavedRows] = useState<VendorRow[]>([]);
   const [draftRows, setDraftRows] = useState<VendorRow[]>(() => Array.from({ length: 5 }, blankRow));
   const [loading, setLoading] = useState(true);
@@ -327,13 +337,17 @@ export function VendorRegistrationPage() {
             className="text-emerald-700 hover:underline text-[12px] font-medium inline-flex items-center gap-1">
             <FileText size={12} /> View
           </button>
-          <button type="button" onClick={() => deleteDoc(row, doc)} title="Remove"
-            className="text-muted-foreground hover:text-destructive">
-            <X size={12} />
-          </button>
+          {canEdit && (
+            <button type="button" onClick={() => deleteDoc(row, doc)} title="Remove"
+              className="text-muted-foreground hover:text-destructive">
+              <X size={12} />
+            </button>
+          )}
         </span>
       );
     }
+    // View-only: nothing to upload, just show a placeholder for the empty slot.
+    if (!canEdit) return <span className="text-muted-foreground/40">—</span>;
     // Draft row without an id yet: let the user pick a file now; it is queued
     // and uploaded automatically once the row saves and gets an id.
     if (!row.id) {
@@ -367,9 +381,9 @@ export function VendorRegistrationPage() {
           onChange={(e) => { const f = e.target.files?.[0]; if (f) void uploadDoc(row, docType, f); e.target.value = ""; }} />
       </label>
     );
-  }, [busyDoc, deleteDoc, uploadDoc, queuedTick]);
+  }, [busyDoc, deleteDoc, uploadDoc, queuedTick, canEdit]);
 
-  const columns = useMemo<SheetColumn<VendorRow>[]>(() => [
+  const columns = useMemo<SheetColumn<VendorRow>[]>(() => ([
     { key: "code", header: "Code", type: "text", width: 100, locked: () => true,
       cellClass: "font-mono text-[12px] text-muted-foreground" },
     { key: "particular_name", header: "Vendor Name", type: "text", width: 220,
@@ -432,7 +446,7 @@ export function VendorRegistrationPage() {
           <Trash2 size={14} />
         </button>
       ) },
-  ], [taxonomy, renderDocCell, onDeleteRow]);
+  ] as SheetColumn<VendorRow>[]).filter((c) => canEdit || c.key !== "_actions"), [taxonomy, renderDocCell, onDeleteRow, canEdit]);
 
   // Register tab omits the auto-assigned Code column — it only exists once a
   // vendor is saved, so it's shown on the Registered Vendors list only.
@@ -447,16 +461,20 @@ export function VendorRegistrationPage() {
         projectId={projectId}
         backHref={backHref}
         actions={
-          <Button size="sm" disabled={savingList} onClick={flushAndSave}>
-            <Save size={14} strokeWidth={1.5} /> {savingList ? "Saving…" : "Save all"}
-          </Button>
+          canEdit ? (
+            <Button size="sm" disabled={savingList} onClick={flushAndSave}>
+              <Save size={14} strokeWidth={1.5} /> {savingList ? "Saving…" : "Save all"}
+            </Button>
+          ) : null
         }
       />
 
       <Tabs value={tab} onValueChange={(v) => { setTab(v); if (v === "list") load(); }} className="flex-1 min-h-0 flex flex-col">
         <div className="px-6 pt-3 border-b bg-card flex-shrink-0">
           <TabsList className="bg-transparent gap-1">
-            <TabsTrigger value="register" className="text-[13px]"><UserPlus size={14} className="mr-1.5" /> Register vendor</TabsTrigger>
+            {canEdit && (
+              <TabsTrigger value="register" className="text-[13px]"><UserPlus size={14} className="mr-1.5" /> Register vendor</TabsTrigger>
+            )}
             <TabsTrigger value="list" className="text-[13px]">
               Registered vendors
               <span className="ml-1.5 text-[11px] text-muted-foreground font-mono tabular-nums">{savedRows.length}</span>
@@ -480,6 +498,7 @@ export function VendorRegistrationPage() {
               rows={draftRows}
               rowKey={(r) => r._key}
               onCellChange={onCellChange}
+              readOnly={!canEdit}
               storageKey="vendor-registration-new-v4"
             />
           </div>
@@ -502,6 +521,7 @@ export function VendorRegistrationPage() {
               rows={savedRows}
               rowKey={(r) => r._key}
               onCellChange={onCellChange}
+              readOnly={!canEdit}
               storageKey="vendor-registration-v5"
             />
           )}

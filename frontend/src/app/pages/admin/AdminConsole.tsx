@@ -59,7 +59,7 @@ export function AdminConsole() {
   const [editUser, setEditUser] = useState<User | null>(null);
 
   const [createProjectOpen, setCreateProjectOpen] = useState(false);
-  const [projectForm, setProjectForm] = useState({ name: "", code: "", budget_total: "" });
+  const [projectForm, setProjectForm] = useState({ name: "", code: "" });
 
   const [editProject, setEditProject] = useState<Project | null>(null);
 
@@ -140,7 +140,7 @@ export function AdminConsole() {
       await api.post("/projects", projectForm);
       toast.success("Project created");
       setCreateProjectOpen(false);
-      setProjectForm({ name: "", code: "", budget_total: "" });
+      setProjectForm({ name: "", code: "" });
       reloadProjects();
     } catch (err: any) {
       toast.error(err.message || "Failed to create project");
@@ -156,6 +156,7 @@ export function AdminConsole() {
     try {
       await api.patch(`/projects/${editProject.id}`, {
         name: editProject.name,
+        code: editProject.code,
         production_house_name: editProject.production_house_name,
         accountant_email: editProject.accountant_email,
         budget_total: editProject.budget_total,
@@ -264,7 +265,7 @@ export function AdminConsole() {
                       <Switch checked={u.is_active} onCheckedChange={() => handleToggleActive(u)} />
                     </td>
                     <td className="px-3 py-2.5 text-right">
-                      <div className="flex items-center justify-end gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
+                      <div className="flex items-center justify-end gap-0.5">
                         <button
                           onClick={() => setEditUser({ ...u })}
                           className="h-7 w-7 rounded hover:bg-secondary text-muted-foreground hover:text-foreground flex items-center justify-center"
@@ -333,7 +334,7 @@ export function AdminConsole() {
                   <td className="px-3 py-2.5 text-right">
                     <button
                       onClick={() => setEditProject({ ...p })}
-                      className="h-7 w-7 rounded hover:bg-secondary text-muted-foreground hover:text-foreground inline-flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity"
+                      className="h-7 w-7 rounded hover:bg-secondary text-muted-foreground hover:text-foreground inline-flex items-center justify-center"
                       aria-label="Edit project"
                     >
                       <Pencil size={12} strokeWidth={1.5} />
@@ -459,10 +460,6 @@ export function AdminConsole() {
               <Label>Project Code *</Label>
               <Input value={projectForm.code} onChange={(e) => setProjectForm((f) => ({ ...f, code: e.target.value }))} placeholder="e.g. SVC-71" required />
             </div>
-            <div className="space-y-1.5">
-              <Label>Total Budget (₹) *</Label>
-              <Input type="number" min="0" value={projectForm.budget_total} onChange={(e) => setProjectForm((f) => ({ ...f, budget_total: e.target.value }))} placeholder="e.g. 12000000" required />
-            </div>
             <DialogFooter>
               <Button type="button" variant="outline" onClick={() => setCreateProjectOpen(false)}>Cancel</Button>
               <Button type="submit" disabled={loading}>
@@ -482,6 +479,10 @@ export function AdminConsole() {
               <div className="space-y-1.5">
                 <Label>Project Name</Label>
                 <Input value={editProject.name} onChange={(e) => setEditProject((p) => p ? { ...p, name: e.target.value } : p)} required />
+              </div>
+              <div className="space-y-1.5">
+                <Label>Project Code</Label>
+                <Input value={editProject.code} onChange={(e) => setEditProject((p) => p ? { ...p, code: e.target.value } : p)} required />
               </div>
               <div className="space-y-1.5">
                 <Label>Total Budget (₹)</Label>

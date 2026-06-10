@@ -172,7 +172,11 @@ export function MovieBudgetPage() {
   const { user } = useAuth();
   const confirm = useConfirm();
   const { projectId } = useParams() as { projectId: string };
-  const backHref = user?.role === "accounts_team" ? "/accounts-team" : "/accountant";
+  const backHref =
+    user?.role === "accounts_team" ? "/accounts-team"
+    : user?.role === "ceo" ? "/ceo"
+    : user?.role === "finance_controller" ? "/finance-controller"
+    : "/accountant";
   const taxonomy = useProjectTaxonomy(projectId);
   const canEditCols = user?.role === "accountant" || user?.role === "accounts_team" || user?.role === "admin";
 
@@ -558,7 +562,7 @@ export function MovieBudgetPage() {
     [extraCols],
   );
 
-  const columns = useMemo<SheetColumn<BudgetRow>[]>(() => [
+  const columns = useMemo<SheetColumn<BudgetRow>[]>(() => ([
     {
       key: "head_of_expense", header: "Head of Expense", type: "select", width: 200,
       placeholder: "Select head…",
@@ -691,7 +695,8 @@ export function MovieBudgetPage() {
         </div>
       ),
     },
-  ], [taxonomy, onDeleteRow, extraSheetCols, handleDuplicateRow, handleHighlight, openNotePopover]);
+  ] as SheetColumn<BudgetRow>[]).filter((c) => canEditCols || c.key !== "_actions"),
+    [taxonomy, onDeleteRow, extraSheetCols, handleDuplicateRow, handleHighlight, openNotePopover, canEditCols]);
 
   // Wrap every column's cellClass to overlay the row's color_class swatch
   // (mirrors the Movie Budget Workbook).
@@ -780,6 +785,7 @@ export function MovieBudgetPage() {
                   rows={displayRows}
                   rowKey={(r) => r._key}
                   onCellChange={onCellChange}
+                  readOnly={!canEditCols}
                   sectionOf={(r) => r.head_of_expense || "—"}
                   storageKey="tmb-flat-v2"
                 />
