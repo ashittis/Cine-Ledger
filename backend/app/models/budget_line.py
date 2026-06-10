@@ -38,6 +38,11 @@ class BudgetLine(Base):
         String, ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True
     )
 
+    # Auto-assigned, human-readable per-project code: <project-number><NNN>
+    # (e.g. project SVC-61 → 61001, 61002, …). One shared sequence across both
+    # vendors and inventory. Unique per project (partial index, see migration 0029).
+    code: Mapped[str | None] = mapped_column(String(20), nullable=True, index=True)
+
     head_of_expense: Mapped[str] = mapped_column(String(120), nullable=False)
     sub_head_of_expense: Mapped[str] = mapped_column(String(160), nullable=False)
     particular_name: Mapped[str] = mapped_column(String(200), nullable=False)

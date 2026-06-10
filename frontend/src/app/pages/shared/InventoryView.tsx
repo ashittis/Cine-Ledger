@@ -33,6 +33,7 @@ interface VendorDoc { id: string; doc_type: string; file_name: string }
 
 interface BudgetLineApi {
   id: string;
+  code?: string | null;
   head_of_expense: string;
   sub_head_of_expense: string;
   particular_name: string;
@@ -55,6 +56,7 @@ interface BudgetLineApi {
 interface InvRow {
   _key: number;
   id?: string;
+  code: string;
   head_of_expense: string;
   sub_head_of_expense: string;
   particular_name: string;     // = vendor name
@@ -77,6 +79,7 @@ interface InvRow {
 // One merged row per unique Unit / Description for the read-only Item List tab.
 interface ItemAgg {
   _key: number;
+  code: string;        // first registration's code for this item
   unit: string;
   units: number;
   rate: number;        // blended: price / units
@@ -96,6 +99,7 @@ let _seq = 1;
 const fromLine = (l: BudgetLineApi): InvRow => ({
   _key: _seq++,
   id: l.id,
+  code: l.code || "",
   head_of_expense: l.head_of_expense,
   sub_head_of_expense: l.sub_head_of_expense,
   particular_name: l.particular_name,
@@ -117,6 +121,7 @@ const fromLine = (l: BudgetLineApi): InvRow => ({
 
 const blankRow = (): InvRow => ({
   _key: _seq++,
+  code: "",
   head_of_expense: "", sub_head_of_expense: "", particular_name: "",
   budgeted_amount: null, unit: "", no_of_units: null, rate: null,
   cgst_rate: 0, sgst_rate: 0, igst_rate: 0, note: "",
@@ -231,7 +236,7 @@ export function InventoryView() {
       let g = groups.get(k);
       if (!g) {
         g = {
-          _key: key++, unit: r.unit.trim(), units: 0, rate: 0, price: 0,
+          _key: key++, code: r.code || "", unit: r.unit.trim(), units: 0, rate: 0, price: 0,
           cgst_rate: 0, cgst_amount: 0, sgst_rate: 0, sgst_amount: 0,
           igst_rate: 0, igst_amount: 0, total_price: 0, note: "",
         };
@@ -451,6 +456,7 @@ export function InventoryView() {
   }, [busyDoc, deleteDoc, uploadDoc, queuedTick]);
 
   const columns = useMemo<SheetColumn<InvRow>[]>(() => [
+    { key: "code", header: "Code", type: "text", width: 100, locked: () => true, cellClass: "font-mono text-[12px] text-muted-foreground" },
     { key: "particular_name", header: "Vendor Name", type: "text", width: 200, placeholder: "Vendor name…", cellClass: "font-semibold" },
     { key: "head_of_expense", header: "Head of Expenses", type: "select", width: 190, placeholder: "Select head…", options: () => taxonomy.heads,
       renderEdit: (row, value, onChange) => (
@@ -496,12 +502,15 @@ export function InventoryView() {
   // Register tab omits "Total Units" — that running per-item total is only
   // meaningful once items are saved (Registered items / Item list tabs).
   const registerColumns = useMemo<SheetColumn<InvRow>[]>(
-    () => columns.filter((c) => c.key !== "total_units"),
+    // Drop "total_units" (only meaningful once saved) and "code" (auto-assigned
+    // on save — shown on the Registered items / Item list tabs only).
+    () => columns.filter((c) => c.key !== "total_units" && c.key !== "code"),
     [columns],
   );
 
   // Read-only column set for the Item List tab (merged, item-centric view).
   const itemColumns = useMemo<SheetColumn<ItemAgg>[]>(() => [
+    { key: "code", header: "Code", type: "text", width: 100, locked: () => true, cellClass: "font-mono text-[12px] text-muted-foreground" },
     { key: "unit", header: "Unit / Description", type: "text", width: 440, locked: () => true, cellClass: "font-semibold" },
     { key: "total_units", header: "Total Units", type: "computed", width: 110, format: fmtPlain, compute: (r) => r.units, cellClass: "font-semibold" },
     { key: "rate", header: "Rate of Unit", type: "computed", width: 130, format: fmtMoney, compute: (r) => r.rate },
@@ -553,7 +562,7 @@ export function InventoryView() {
             </Button>
           </div>
           <div className="flex-1 min-h-0">
-            <EditableSheet<InvRow> columns={registerColumns} rows={draftRows} rowKey={(r) => r._key} onCellChange={onCellChange} storageKey="inventory-register-v4" />
+            <EditableSheet<InvRow> columns={registerColumns} rows={draftRows} rowKey={(r) => r._key} onCellChange={onCellChange} storageKey="inventory-register-v5" />
           </div>
         </TabsContent>
 
@@ -568,7 +577,7 @@ export function InventoryView() {
               </Button>
             </div>
           ) : (
-            <EditableSheet<InvRow> columns={columns} rows={savedRows} rowKey={(r) => r._key} onCellChange={onCellChange} storageKey="inventory-list-v3" />
+            <EditableSheet<InvRow> columns={columns} rows={savedRows} rowKey={(r) => r._key} onCellChange={onCellChange} storageKey="inventory-list-v4" />
           )}
         </TabsContent>
 
@@ -583,7 +592,7 @@ export function InventoryView() {
               </Button>
             </div>
           ) : (
-            <EditableSheet<ItemAgg> columns={itemColumns} rows={itemAggRows} rowKey={(r) => r._key} onCellChange={() => {}} storageKey="inventory-items-v2" />
+            <EditableSheet<ItemAgg> columns={itemColumns} rows={itemAggRows} rowKey={(r) => r._key} onCellChange={() => {}} storageKey="inventory-items-v3" />
           )}
         </TabsContent>
       </Tabs>

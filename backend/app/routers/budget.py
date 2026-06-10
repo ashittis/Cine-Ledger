@@ -1,8 +1,9 @@
+import re
 from decimal import Decimal
 from fastapi import APIRouter, Depends, HTTPException, Query, Header, UploadFile, File
 from fastapi.responses import Response
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func
+from sqlalchemy import select, func, text
 from sqlalchemy.orm import selectinload
 from sqlalchemy.exc import IntegrityError
 from datetime import datetime
@@ -304,7 +305,39 @@ async def budget_summary(
     )
 
 
-async def _create_one(db: AsyncSession, project_id: str, user: User, body: BudgetLineCreate) -> BudgetLine:
+def _code_prefix(project_code: str | None) -> str:
+    """Numeric prefix for a project's vendor/inventory codes (SVC-61 → '61')."""
+    nums = re.findall(r"\d+", project_code or "")
+    return nums[-1] if nums else ""
+
+
+async def _next_code_seq(db: AsyncSession, project_id: str, prefix: str) -> int:
+    """Next per-project code sequence (max existing suffix + 1). Callers MUST
+    hold the per-project advisory lock so concurrent creates don't collide."""
+    codes = (await db.execute(
+        select(BudgetLine.code)
+        .where(BudgetLine.project_id == project_id)
+        .where(BudgetLine.deleted_at.is_(None))
+        .where(BudgetLine.code.is_not(None))
+    )).scalars().all()
+    max_seq = 0
+    for c in codes:
+        suffix = c[len(prefix):] if prefix and c.startswith(prefix) else c
+        try:
+            max_seq = max(max_seq, int(suffix))
+        except (ValueError, TypeError):
+            pass
+    return max_seq + 1
+
+
+async def _lock_project_codes(db: AsyncSession, project_id: str) -> None:
+    """Serialize code allocation per project for the rest of this transaction,
+    so the concurrent creates a 'Save all' fires can't claim the same code."""
+    await db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": project_id})
+
+
+async def _create_one(db: AsyncSession, project_id: str, user: User, body: BudgetLineCreate,
+                      code: str | None = None) -> BudgetLine:
     # Project-scoped validation: accept the (head, sub_head) pair when either the
     # static taxonomy admits it OR the project's custom_taxonomy admits it.
     project_row = (await db.execute(
@@ -328,7 +361,7 @@ async def _create_one(db: AsyncSession, project_id: str, user: User, body: Budge
         )
         if derived is not None:
             data["budgeted_amount"] = derived
-    line = BudgetLine(project_id=project_id, created_by_id=user.id, **data)
+    line = BudgetLine(project_id=project_id, created_by_id=user.id, code=code, **data)
     db.add(line)
     return line
 
@@ -342,7 +375,11 @@ async def create_budget_line(
     x_client_id: str | None = Header(default=None, alias="X-Client-Id"),
 ):
     await assert_project_access(db, current_user, project_id)
-    line = await _create_one(db, project_id, current_user, body)
+    await _lock_project_codes(db, project_id)
+    project_code = (await db.execute(select(Project.code).where(Project.id == project_id))).scalar()
+    prefix = _code_prefix(project_code)
+    seq = await _next_code_seq(db, project_id, prefix)
+    line = await _create_one(db, project_id, current_user, body, code=f"{prefix}{seq:03d}")
     try:
         await db.flush()
     except IntegrityError:
@@ -369,9 +406,13 @@ async def bulk_create_budget_lines(
     x_client_id: str | None = Header(default=None, alias="X-Client-Id"),
 ):
     await assert_project_access(db, current_user, project_id)
+    await _lock_project_codes(db, project_id)
+    project_code = (await db.execute(select(Project.code).where(Project.id == project_id))).scalar()
+    prefix = _code_prefix(project_code)
+    base = await _next_code_seq(db, project_id, prefix)
     created: list[BudgetLine] = []
-    for item in body.lines:
-        created.append(await _create_one(db, project_id, current_user, item))
+    for i, item in enumerate(body.lines):
+        created.append(await _create_one(db, project_id, current_user, item, code=f"{prefix}{base + i:03d}"))
     try:
         await db.flush()
     except IntegrityError:

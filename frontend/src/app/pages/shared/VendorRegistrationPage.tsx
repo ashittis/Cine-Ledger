@@ -29,6 +29,7 @@ interface VendorDoc { id: string; doc_type: string; file_name: string }
 
 interface BudgetLineApi {
   id: string;
+  code?: string | null;
   head_of_expense: string;
   sub_head_of_expense: string;
   particular_name: string;
@@ -50,6 +51,7 @@ interface BudgetLineApi {
 interface VendorRow {
   _key: number;
   id?: string;
+  code: string;
   head_of_expense: string;
   sub_head_of_expense: string;
   particular_name: string;   // = vendor name
@@ -72,6 +74,7 @@ let _seq = 1;
 const fromLine = (l: BudgetLineApi): VendorRow => ({
   _key: _seq++,
   id: l.id,
+  code: l.code || "",
   head_of_expense: l.head_of_expense,
   sub_head_of_expense: l.sub_head_of_expense,
   particular_name: l.particular_name,
@@ -91,6 +94,7 @@ const fromLine = (l: BudgetLineApi): VendorRow => ({
 
 const blankRow = (): VendorRow => ({
   _key: _seq++,
+  code: "",
   head_of_expense: "", sub_head_of_expense: "", particular_name: "",
   budgeted_amount: null,
   bank_account_name: "", bank_account_number: "", ifsc_code: "",
@@ -366,6 +370,8 @@ export function VendorRegistrationPage() {
   }, [busyDoc, deleteDoc, uploadDoc, queuedTick]);
 
   const columns = useMemo<SheetColumn<VendorRow>[]>(() => [
+    { key: "code", header: "Code", type: "text", width: 100, locked: () => true,
+      cellClass: "font-mono text-[12px] text-muted-foreground" },
     { key: "particular_name", header: "Vendor Name", type: "text", width: 220,
       placeholder: "Vendor name…", cellClass: "font-semibold" },
     { key: "head_of_expense", header: "Head of Expenses", type: "select", width: 200,
@@ -428,6 +434,13 @@ export function VendorRegistrationPage() {
       ) },
   ], [taxonomy, renderDocCell, onDeleteRow]);
 
+  // Register tab omits the auto-assigned Code column — it only exists once a
+  // vendor is saved, so it's shown on the Registered Vendors list only.
+  const registerColumns = useMemo<SheetColumn<VendorRow>[]>(
+    () => columns.filter((c) => c.key !== "code"),
+    [columns],
+  );
+
   return (
     <div className="flex flex-col h-full">
       <ProjectWorkspaceHeader
@@ -463,11 +476,11 @@ export function VendorRegistrationPage() {
           </div>
           <div className="flex-1 min-h-0">
             <EditableSheet<VendorRow>
-              columns={columns}
+              columns={registerColumns}
               rows={draftRows}
               rowKey={(r) => r._key}
               onCellChange={onCellChange}
-              storageKey="vendor-registration-new-v3"
+              storageKey="vendor-registration-new-v4"
             />
           </div>
         </TabsContent>
@@ -489,7 +502,7 @@ export function VendorRegistrationPage() {
               rows={savedRows}
               rowKey={(r) => r._key}
               onCellChange={onCellChange}
-              storageKey="vendor-registration-v4"
+              storageKey="vendor-registration-v5"
             />
           )}
         </TabsContent>

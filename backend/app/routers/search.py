@@ -31,6 +31,8 @@ from app.models.project import Project
 from app.models.budget_line import BudgetLine
 from app.schemas.entry import EntryOut
 from app.routers.entries import _entry_to_out
+from app.services.entry_math import entry_spend_amount_expr
+from sqlalchemy import func
 
 
 router = APIRouter(tags=["search"])
@@ -58,6 +60,22 @@ class EntrySearchRow(PydanticBase):
     entry: EntryOut
     project_name: str
     project_code: str
+    # Vendor/inventory code of the entry's linked budget line (if any).
+    code: str | None = None
+
+
+class VendorSummaryRow(PydanticBase):
+    """Shown when the query matches a vendor/inventory code — the line's
+    paid total, budget, and remaining."""
+    budget_line_id: str
+    code: str
+    vendor_name: str
+    kind: str
+    project_name: str
+    project_code: str
+    given: Decimal      # amounts actually paid (PAID PRs)
+    budget: Decimal
+    remaining: Decimal
 
 
 class SearchTruncated(PydanticBase):
@@ -68,6 +86,7 @@ class SearchTruncated(PydanticBase):
 class SearchResponse(PydanticBase):
     budget_lines: list[BudgetLineSearchRow] = []
     entries: list[EntrySearchRow] = []
+    vendor_summaries: list[VendorSummaryRow] = []
     truncated: SearchTruncated = SearchTruncated()
 
 
@@ -148,13 +167,82 @@ async def global_search(
     e_truncated = len(e_rows) > limit
     e_rows = e_rows[:limit]
 
+    # ── Code match ───────────────────────────────────────────────────────────
+    # If the query matches a registered vendor/inventory CODE (e.g. "61002"),
+    # surface ALL that line's entries plus a paid/budget/remaining summary.
+    bl_q = (
+        select(BudgetLine)
+        .where(BudgetLine.deleted_at.is_(None))
+        .where(BudgetLine.code.ilike(pattern))
+        .limit(10)
+    )
+    if project_id_filter is not None:
+        bl_q = bl_q.where(BudgetLine.project_id.in_(project_id_filter))
+    matched_lines = (await db.execute(bl_q)).scalars().all()
+
+    vendor_summaries: list[VendorSummaryRow] = []
+    code_match_entries: list[Entry] = []
+    for line in matched_lines:
+        line_entries = (await db.execute(
+            select(Entry)
+            .options(
+                selectinload(Entry.documents),
+                noload(Entry.audit_logs),
+                selectinload(Entry.created_by),
+            )
+            .where(Entry.budget_line_id == line.id)
+            .where(Entry.deleted_at.is_(None))
+            .order_by(Entry.created_at.desc())
+        )).scalars().all()
+        code_match_entries.extend(line_entries)
+        given = Decimal((await db.execute(
+            select(func.coalesce(func.sum(entry_spend_amount_expr()), 0))
+            .where(Entry.budget_line_id == line.id)
+            .where(Entry.deleted_at.is_(None))
+        )).scalar() or 0)
+        budget = line.budgeted_amount or Decimal(0)
+        p_name, p_code = proj_lookup.get(line.project_id, ("Unknown", "—"))
+        vendor_summaries.append(VendorSummaryRow(
+            budget_line_id=line.id,
+            code=line.code or "",
+            vendor_name=line.vendor_name or line.particular_name,
+            kind=line.kind,
+            project_name=p_name,
+            project_code=p_code,
+            given=given,
+            budget=budget,
+            remaining=budget - given,
+        ))
+
+    # Merge text-matched + code-matched entries (dedupe by id, text first).
+    by_id: dict[str, Entry] = {}
+    for e in list(e_rows) + code_match_entries:
+        by_id.setdefault(e.id, e)
+    all_entries = list(by_id.values())
+
+    # Stamp each entry with its budget line's code for the results' Code column.
+    bl_ids = {e.budget_line_id for e in all_entries if e.budget_line_id}
+    code_map: dict[str, str | None] = {}
+    if bl_ids:
+        code_map = {
+            bid: code for (bid, code) in (await db.execute(
+                select(BudgetLine.id, BudgetLine.code).where(BudgetLine.id.in_(bl_ids))
+            )).all()
+        }
+
     entries = []
-    for e in e_rows:
+    for e in all_entries:
         name, code = proj_lookup.get(e.project_id, ("Unknown", "—"))
-        entries.append(EntrySearchRow(entry=_entry_to_out(e), project_name=name, project_code=code))
+        entries.append(EntrySearchRow(
+            entry=_entry_to_out(e),
+            project_name=name,
+            project_code=code,
+            code=code_map.get(e.budget_line_id),
+        ))
 
     return SearchResponse(
         budget_lines=[],
         entries=entries,
+        vendor_summaries=vendor_summaries,
         truncated=SearchTruncated(budget_lines=False, entries=e_truncated),
     )

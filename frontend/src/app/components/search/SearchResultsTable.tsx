@@ -8,8 +8,21 @@ import { DocumentViewer } from "@/app/components/shared/DocumentViewer";
 
 interface DocRef { id: string; doc_type: string; file_name: string }
 
+export interface VendorSummary {
+  budget_line_id: string;
+  code: string;
+  vendor_name: string;
+  kind: string;
+  project_name: string;
+  project_code: string;
+  given: number | string;
+  budget: number | string;
+  remaining: number | string;
+}
+
 export interface SearchEntry {
   id: string;
+  code?: string | null;
   entry_number: number;
   entry_date: string;
   payment_req_no?: number | null;
@@ -33,10 +46,11 @@ export interface SearchEntry {
  * search (PR-level financials + per-vendor compliance + the four document
  * copies), with each doc opening in the in-app viewer. */
 export function SearchResultsTable({
-  entries, onRowClick,
+  entries, onRowClick, vendorSummaries = [],
 }: {
   entries: SearchEntry[];
   onRowClick?: (e: SearchEntry) => void;
+  vendorSummaries?: VendorSummary[];
 }) {
   const [viewDocId, setViewDocId] = useState<string | null>(null);
 
@@ -70,6 +84,7 @@ export function SearchResultsTable({
             <th className="px-3 py-2 text-right">GST</th>
             <th className="px-3 py-2 text-right">TDS</th>
             <th className="px-3 py-2 text-right">Net Amount</th>
+            <th className="px-3 py-2 text-left">Code</th>
             <th className="px-3 py-2 text-left">Bill Copy</th>
             <th className="px-3 py-2 text-left">Agreement Copy</th>
             <th className="px-3 py-2 text-left">Aadhar/GST Copy</th>
@@ -99,6 +114,7 @@ export function SearchResultsTable({
               <td className="px-3 py-2 text-right tabular-nums">{num(e.gst_amount)}</td>
               <td className="px-3 py-2 text-right tabular-nums">{num(e.tds_amount)}</td>
               <td className="px-3 py-2 text-right tabular-nums font-semibold">{num(e.net_payable)}</td>
+              <td className="px-3 py-2 font-mono text-muted-foreground">{e.code || "—"}</td>
               <td className="px-3 py-2" onClick={(ev) => ev.stopPropagation()}>{docCell(e, "bill_copy")}</td>
               <td className="px-3 py-2" onClick={(ev) => ev.stopPropagation()}>{docCell(e, "agreement_copy")}</td>
               <td className="px-3 py-2" onClick={(ev) => ev.stopPropagation()}>{docCell(e, "aadhar_gst_copy")}</td>
@@ -112,6 +128,47 @@ export function SearchResultsTable({
           ))}
         </tbody>
       </table>
+
+      {vendorSummaries.length > 0 && (
+        <div className="border-t-2 border-border bg-secondary/20 px-3 py-3 space-y-2">
+          {vendorSummaries.map((s) => (
+            <div
+              key={s.budget_line_id}
+              className="flex flex-wrap items-center gap-x-6 gap-y-1 text-[12px]"
+            >
+              <span className="font-mono font-semibold text-foreground">
+                {s.code}
+              </span>
+              <span className="font-medium text-foreground">{s.vendor_name}</span>
+              <span className="text-[10px] uppercase tracking-wide text-muted-foreground">
+                {s.kind} · {s.project_code}
+              </span>
+              <span className="ml-auto flex flex-wrap items-center gap-x-6 gap-y-1 tabular-nums">
+                <span className="text-muted-foreground">
+                  Total Given{" "}
+                  <span className="font-semibold text-foreground">{num(s.given)}</span>
+                </span>
+                <span className="text-muted-foreground">
+                  Budget{" "}
+                  <span className="font-semibold text-foreground">{num(s.budget)}</span>
+                </span>
+                <span className="text-muted-foreground">
+                  Remaining{" "}
+                  <span
+                    className={
+                      Number(s.remaining) < 0
+                        ? "font-semibold text-destructive"
+                        : "font-semibold text-emerald-700"
+                    }
+                  >
+                    {num(s.remaining)}
+                  </span>
+                </span>
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
 
       <Dialog open={!!viewDocId} onOpenChange={(v) => !v && setViewDocId(null)}>
         <DialogContent aria-describedby={undefined} className="sm:max-w-[820px] h-[80vh] p-0 gap-0 flex flex-col overflow-hidden">

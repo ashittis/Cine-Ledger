@@ -4,18 +4,20 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Search, X } from "lucide-react";
 import { Dialog, DialogContent, DialogTitle } from "@/app/components/ui/dialog";
-import { SearchResultsTable, type SearchEntry } from "@/app/components/search/SearchResultsTable";
+import { SearchResultsTable, type SearchEntry, type VendorSummary } from "@/app/components/search/SearchResultsTable";
 import { api } from "@/app/lib/api";
 
 interface SearchResponse {
   budget_lines: unknown[];  // kept in payload for backwards-compat; unused
-  entries: { entry: SearchEntry; project_name: string; project_code: string }[];
+  entries: { entry: SearchEntry; project_name: string; project_code: string; code?: string | null }[];
+  vendor_summaries: VendorSummary[];
   truncated: { budget_lines: boolean; entries: boolean };
 }
 
 const EMPTY: SearchResponse = {
   budget_lines: [],
   entries: [],
+  vendor_summaries: [],
   truncated: { budget_lines: false, entries: false },
 };
 
@@ -63,7 +65,7 @@ export function GlobalSearchDialog({ open, onClose }: Props) {
   }, [q]);
 
   const entryCount = data.entries.length;
-  const totalCount = entryCount;
+  const totalCount = entryCount + data.vendor_summaries.length;
 
   const handleEntryClick = (entry: SearchEntry) => {
     router.push(`/entries/${entry.id}`);
@@ -137,7 +139,8 @@ export function GlobalSearchDialog({ open, onClose }: Props) {
                 </span>
               </div>
               <SearchResultsTable
-                entries={data.entries.map((r) => r.entry)}
+                entries={data.entries.map((r) => ({ ...r.entry, code: r.code ?? null }))}
+                vendorSummaries={data.vendor_summaries}
                 onRowClick={handleEntryClick}
               />
             </div>

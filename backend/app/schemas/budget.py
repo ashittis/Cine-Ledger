@@ -155,6 +155,7 @@ class VendorDocOut(BaseModel):
 class BudgetLineOut(_BudgetLineBase):
     id: str
     project_id: str
+    code: str | None = None
     documents: list[VendorDocOut] = []
     paid_amount: Decimal = Decimal(0)
     # Σ amount_to_be_paid (base only, excluding GST/TDS) across this line's
