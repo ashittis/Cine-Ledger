@@ -256,7 +256,7 @@ export function MovieBudgetSection({
       }
       if (c.type === "currency") {
         return {
-          key: c.key, header: c.label, type: "number",
+          key: c.key, header: c.label, type: "number", money: true,
           width: c.width ?? 110,
           locked: (r) => readOnly || r.is_locked || c.editable === false,
           cellClass: "text-right font-mono tabular-nums",

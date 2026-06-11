@@ -110,9 +110,9 @@ export function BudgetTabSheet({
     },
     { key: "no_of_units", header: "No of Units", type: "number", width: 100, placeholder: "0" },
     { key: "qty_per_units", header: "Qty Per Units", type: "number", width: 110, placeholder: "0" },
-    { key: "rate", header: "Rate", type: "number", width: 110, placeholder: "0.00" },
+    { key: "rate", header: "Rate", type: "number", money: true, width: 110, placeholder: "0.00" },
     {
-      key: "budgeted_amount", header: "Amount", type: "number", width: 140,
+      key: "budgeted_amount", header: "Amount", type: "number", money: true, width: 140,
       placeholder: "0.00",
       cellClass: (r) => {
         // Italic + dim when Amount matches the auto-computed product (i.e. user

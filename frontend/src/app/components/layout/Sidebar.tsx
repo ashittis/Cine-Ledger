@@ -159,6 +159,10 @@ function buildModel(
     // surface, not buried in the requisition stack.
     const cashItems: NavItem[] = [
       { to: `${base}/cash-ledger`, label: "Cash Ledger", icon: Banknote },
+      // Head-office expense tracking — Account's Team only.
+      ...(isAccountsTeam
+        ? [{ to: `${base}/ho-cash-ledger`, label: "H/O Cash Ledger", icon: Banknote }]
+        : []),
     ];
 
     return {

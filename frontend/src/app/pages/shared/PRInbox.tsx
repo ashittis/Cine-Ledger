@@ -18,7 +18,7 @@ import { ProjectWorkspaceHeader } from "@/app/components/shared/ProjectWorkspace
 
 // Lowercase enum values match the backend Pydantic wire format (PRStatus.value).
 type PRStatus = "draft" | "in_approval" | "approved" | "paid" | "returned";
-type PRType = "vendor_payment" | "advance";
+type PRType = "vendor_payment" | "advance" | "fund_release" | "ho_expense";
 
 interface PRListItem {
   id: string;
@@ -306,6 +306,16 @@ function PRRow({
               {pr.pr_type === "advance" && (
                 <Badge variant="outline" className="text-[10px] uppercase tracking-wider">
                   Advance
+                </Badge>
+              )}
+              {pr.pr_type === "fund_release" && (
+                <Badge variant="outline" className="text-[10px] uppercase tracking-wider">
+                  Fund Release
+                </Badge>
+              )}
+              {pr.pr_type === "ho_expense" && (
+                <Badge variant="outline" className="text-[10px] uppercase tracking-wider">
+                  H/O Expense
                 </Badge>
               )}
               {action && <ActionNeededChip />}

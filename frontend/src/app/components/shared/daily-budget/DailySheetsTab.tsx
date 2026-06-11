@@ -622,7 +622,7 @@ export function DailySheetsTab({ days, projectId, scheduleId, onDayAdded, onDirt
         placeholder: "0",
       },
       {
-        key: "call_sheet_amount", header: "Call Sheet Amount", type: "number", width: 140,
+        key: "call_sheet_amount", header: "Call Sheet Amount", type: "number", money: true, width: 140,
         locked: (r) => cellsLocked || r.row_type !== "DATA" || r.is_not_applicable,
         cellClass: "text-right font-mono tabular-nums",
         placeholder: "0.00",

@@ -30,10 +30,14 @@ def cash_spent_amount_expr() -> ColumnElement[Decimal]:
       - rows with a `payment_req_id` return 0 — PR line items are paid by
         HO directly from the movie budget, they never come out of the
         Accountant's float. Only standalone Cash Ledger spends drain float.
+      - rows flagged `extra.ho_cash` return 0 — H/O Cash Ledger notes track
+        head-office spending of a PAID H/O PR; they never drain any
+        project cashier's float.
     """
     return case(
         (Entry.is_advance_breakdown.is_(True), Decimal(0)),
         (Entry.payment_req_id.isnot(None), Decimal(0)),
+        (Entry.extra["ho_cash"].as_boolean().is_(True), Decimal(0)),
         (
             Entry.payment_mode == PaymentMode.CASH,
             Entry.amount_to_be_paid + Entry.gst_amount - Entry.tds_amount,
@@ -44,10 +48,13 @@ def cash_spent_amount_expr() -> ColumnElement[Decimal]:
 
 def cash_spent_amount(entry: Entry) -> Decimal:
     """Python equivalent for in-memory rows. Returns 0 for non-CASH entries,
-    breakdown rows, OR PR line items (HO paid those, not the Accountant)."""
+    breakdown rows, PR line items (HO paid those, not the Accountant), and
+    H/O Cash Ledger notes (extra.ho_cash — head-office tracking only)."""
     if getattr(entry, "is_advance_breakdown", False):
         return Decimal(0)
     if getattr(entry, "payment_req_id", None) is not None:
+        return Decimal(0)
+    if (getattr(entry, "extra", None) or {}).get("ho_cash"):
         return Decimal(0)
     if entry.payment_mode != PaymentMode.CASH:
         return Decimal(0)

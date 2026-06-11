@@ -39,6 +39,7 @@ from app.models.audit_log import AuditLog
 from app.models.notification import Notification, NotificationType
 from app.models.payment_requisition import PaymentRequisition, PRType, PRStatus
 from app.models.pr_approval_step import PRApprovalStep, PRStepStatus
+from app.models.fund_release import FundRelease, FundDirection
 from app.schemas.payment_requisition import (
     PaymentRequisitionCreate, PaymentRequisitionUpdate, PaymentRequisitionOut,
     PaymentRequisitionListItem, PRApprovalStepOut, PRLineItemOut, PRLineItemDoc,
@@ -122,7 +123,7 @@ def _pr_total_amount(pr: PaymentRequisition) -> Decimal:
     - ADVANCE PRs return the authorized `advance_amount` directly — they
       have no vendor line items to sum.
     """
-    if pr.pr_type == PRType.ADVANCE:
+    if pr.pr_type in (PRType.ADVANCE, PRType.FUND_RELEASE, PRType.HO_EXPENSE):
         return pr.advance_amount or Decimal(0)
     return sum(
         (li.net_payable for li in (pr.line_items or [])),
@@ -154,6 +155,10 @@ def _pr_to_out(pr: PaymentRequisition) -> PaymentRequisitionOut:
         advance_holder_id=pr.advance_holder_id,
         advance_holder_name=pr.advance_holder.name if pr.advance_holder else None,
         advance_amount=pr.advance_amount,
+        release_direction=pr.release_direction,
+        release_mode=pr.release_mode,
+        release_reference_no=pr.release_reference_no,
+        release_date=pr.release_date,
         title=pr.title,
         note=pr.note,
         raised_at=pr.raised_at,
@@ -199,6 +204,26 @@ async def _add_audit(
     pr_id: str | None = None, entry_id: str | None = None,
 ) -> None:
     db.add(AuditLog(user_id=user_id, action=action, pr_id=pr_id, entry_id=entry_id))
+
+
+async def _release_fund_on_approval(
+    db: AsyncSession, pr: PaymentRequisition, approver: User,
+) -> None:
+    """Materialise a FUND_RELEASE PR into a Cash Ledger FundRelease row. Called
+    when the Accountant approves the final step — this is the moment the float
+    actually moves. `released_by` is the Account's Team preparer (the HO source);
+    `cashier` is the recipient named on the PR (advance_holder_id)."""
+    db.add(FundRelease(
+        project_id=pr.project_id,
+        cashier_id=pr.advance_holder_id,
+        released_by_id=pr.prepared_by_id,
+        amount=pr.advance_amount or Decimal(0),
+        direction=pr.release_direction or FundDirection.RELEASE,
+        mode=pr.release_mode,
+        reference_no=pr.release_reference_no,
+        note=pr.note,
+        release_date=pr.release_date,
+    ))
 
 
 async def _notify(
@@ -307,12 +332,46 @@ async def create_pr(
     (the actual step rows are minted on /raise).
     """
     await assert_project_access(db, current_user, project_id)
+
+    # HO_EXPENSE: Account's Team head-office expense amount (advance-style —
+    # amount only, no line items), raised from the H/O Cash Ledger.
+    if body.pr_type == PRType.HO_EXPENSE:
+        if current_user.role not in (Role.ACCOUNTS_TEAM, Role.ADMIN):
+            raise HTTPException(
+                status_code=403,
+                detail="Only the Account's Team can raise H/O expense PRs",
+            )
+        if body.advance_amount is None or body.advance_amount <= 0:
+            raise HTTPException(status_code=400, detail="H/O expense PRs require a positive amount")
+        if body.entry_ids:
+            raise HTTPException(status_code=400, detail="H/O expense PRs cannot pre-attach line items")
+
+    # FUND_RELEASE: an Account's Team request to release float to a cashier.
+    # The Accountant is the sole approver — so the Accountant themselves can
+    # never raise one (no self-raise).
+    if body.pr_type == PRType.FUND_RELEASE:
+        if current_user.role == Role.ACCOUNTANT:
+            raise HTTPException(
+                status_code=403,
+                detail="Accountants cannot raise fund-release requests — they approve them",
+            )
+        if body.advance_amount is None or body.advance_amount <= 0:
+            raise HTTPException(status_code=400, detail="Fund-release PRs require a positive amount")
+        if not body.advance_holder_id:
+            raise HTTPException(status_code=400, detail="Fund-release PRs require a recipient cashier")
+        if body.release_mode is None or body.release_direction is None or body.release_date is None:
+            raise HTTPException(status_code=400, detail="Fund-release PRs require mode, direction and date")
+        if body.entry_ids:
+            raise HTTPException(status_code=400, detail="Fund-release PRs cannot pre-attach line items")
+
     pr_no = await _next_pr_no(db, project_id)
 
     # Early-validate the chain selection so a bad value is caught at /create
     # rather than waiting until /raise. The result is discarded — the actual
-    # chain materialises on /raise from the rebuilt selection.
-    _validate_approver_roles(current_user.role, body.approver_roles)
+    # chain materialises on /raise from the rebuilt selection. FUND_RELEASE uses
+    # a fixed single-approver chain (Accountant), built on /raise — skip here.
+    if body.pr_type != PRType.FUND_RELEASE:
+        _validate_approver_roles(current_user.role, body.approver_roles)
 
     # ADVANCE-type PRs require an advance_amount; VENDOR_PAYMENT PRs derive
     # their total from line items and must not carry an advance_amount.
@@ -327,12 +386,13 @@ async def create_pr(
                 status_code=400,
                 detail="ADVANCE PRs cannot pre-attach line items (use the breakdown flow after release)",
             )
-    elif body.advance_amount is not None:
+    elif body.advance_amount is not None and body.pr_type not in (PRType.FUND_RELEASE, PRType.HO_EXPENSE):
         raise HTTPException(
             status_code=400,
-            detail="advance_amount is only valid for ADVANCE PRs",
+            detail="advance_amount is only valid for ADVANCE / FUND_RELEASE / HO_EXPENSE PRs",
         )
 
+    _carries_amount = body.pr_type in (PRType.ADVANCE, PRType.FUND_RELEASE, PRType.HO_EXPENSE)
     pr = PaymentRequisition(
         project_id=project_id,
         pr_no=pr_no,
@@ -342,9 +402,14 @@ async def create_pr(
         title=body.title or "",
         note=body.note,
         advance_holder_id=(
-            body.advance_holder_id or (current_user.id if body.pr_type == PRType.ADVANCE else None)
+            body.advance_holder_id
+            or (current_user.id if body.pr_type in (PRType.ADVANCE, PRType.HO_EXPENSE) else None)
         ),
-        advance_amount=body.advance_amount if body.pr_type == PRType.ADVANCE else None,
+        advance_amount=body.advance_amount if _carries_amount else None,
+        release_direction=body.release_direction if body.pr_type == PRType.FUND_RELEASE else None,
+        release_mode=body.release_mode if body.pr_type == PRType.FUND_RELEASE else None,
+        release_reference_no=body.release_reference_no if body.pr_type == PRType.FUND_RELEASE else None,
+        release_date=body.release_date if body.pr_type == PRType.FUND_RELEASE else None,
     )
     db.add(pr)
     await db.flush()
@@ -376,12 +441,12 @@ async def create_pr(
 async def update_pr(
     pr_id: str, body: PaymentRequisitionUpdate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(require_roles(Role.ACCOUNTANT)),
+    current_user: User = Depends(require_roles(Role.ACCOUNTANT, Role.ACCOUNTS_TEAM, Role.ADMIN)),
     x_client_id: str | None = Header(default=None, alias="X-Client-Id"),
 ):
-    """Update title / note (and advance_amount for ADVANCE PRs). Allowed only by
-    the preparer, only in DRAFT or RETURNED status (cannot edit while
-    IN_APPROVAL, APPROVED, or PAID)."""
+    """Update title / note (and the amount/details for ADVANCE & FUND_RELEASE
+    PRs). Allowed only by the preparer, only in DRAFT or RETURNED status (cannot
+    edit while IN_APPROVAL, APPROVED, or PAID)."""
     pr = await pr_chain.lock_pr_for_action(db, pr_id)
     if not pr:
         raise HTTPException(status_code=404, detail="PR not found")
@@ -395,9 +460,23 @@ async def update_pr(
     if body.note is not None:
         pr.note = body.note
     if body.advance_amount is not None:
-        if pr.pr_type != PRType.ADVANCE:
-            raise HTTPException(status_code=400, detail="advance_amount applies to ADVANCE PRs only")
+        if pr.pr_type not in (PRType.ADVANCE, PRType.FUND_RELEASE, PRType.HO_EXPENSE):
+            raise HTTPException(status_code=400, detail="advance_amount applies to ADVANCE / FUND_RELEASE / HO_EXPENSE PRs only")
         pr.advance_amount = body.advance_amount
+
+    # FUND_RELEASE-specific fields — editable so a returned request can be
+    # corrected (recipient / mode / direction / reference / date) and re-raised.
+    if pr.pr_type == PRType.FUND_RELEASE:
+        if body.advance_holder_id is not None:
+            pr.advance_holder_id = body.advance_holder_id
+        if body.release_direction is not None:
+            pr.release_direction = body.release_direction
+        if body.release_mode is not None:
+            pr.release_mode = body.release_mode
+        if body.release_reference_no is not None:
+            pr.release_reference_no = body.release_reference_no
+        if body.release_date is not None:
+            pr.release_date = body.release_date
 
     await db.commit()
     full = await _load_pr_full(db, pr_id)
@@ -502,10 +581,16 @@ async def raise_pr(
     pr.raised_at = datetime.utcnow()
 
     if is_first_raise:
-        cleaned_chain = _validate_approver_roles(
-            current_user.role,
-            body.approver_roles if body else None,
-        )
+        if pr.pr_type == PRType.FUND_RELEASE:
+            # Fixed single-approver chain: the Account's Team preparer auto-
+            # approves step 0, then the per-project Accountant approves and the
+            # release lands in the Cash Ledger. No configurable approvers.
+            cleaned_chain = [Role.ACCOUNTANT]
+        else:
+            cleaned_chain = _validate_approver_roles(
+                current_user.role,
+                body.approver_roles if body else None,
+            )
         await pr_chain.create_chain(db, pr, current_user, cleaned_chain)
         chain_summary = (
             ", ".join(r.value for r in cleaned_chain) if cleaned_chain else "no approvers (auto-approve)"
@@ -584,7 +669,24 @@ async def approve_pr(
     )
     await db.flush()
 
-    if is_final:
+    if is_final and pr.pr_type == PRType.FUND_RELEASE:
+        # The Accountant's approval IS the release — write the FundRelease into
+        # the Cash Ledger now and close the PR (no separate mark-paid step).
+        await _release_fund_on_approval(db, pr, approver=current_user)
+        pr.status = PRStatus.PAID
+        pr.paid_at = datetime.utcnow()
+        pr.paid_by_id = current_user.id
+        await _add_audit(
+            db, user_id=current_user.id, pr_id=pr.id,
+            action=f"PR-{pr.pr_no} approved — float released to cashier",
+        )
+        # Tell the Account's Team preparer the release went through.
+        await _notify(
+            db, recipient_ids=[pr.prepared_by_id], actor_id=current_user.id,
+            n_type=NotificationType.PR_PAID, pr_id=pr.id,
+            message=f"PR-{pr.pr_no} approved — float released",
+        )
+    elif is_final:
         # PR is APPROVED — notify Account's Team to mark it paid.
         accounts = await _get_accounts_team_ids(db)
         await _notify(
@@ -603,9 +705,16 @@ async def approve_pr(
                 message=f"PR-{pr.pr_no} awaiting your approval",
             )
 
+    released = is_final and pr.pr_type == PRType.FUND_RELEASE
     await db.commit()
     full = await _load_pr_full(db, pr.id)
     await _publish_pr(full, "updated", x_client_id)
+    if released:
+        # Refresh any open Cash Ledger view — the float just moved.
+        await RealtimeBus.publish(
+            f"project:{pr.project_id}:funds",
+            {"type": "released", "client_id": x_client_id, "row": {"pr_no": pr.pr_no}},
+        )
     return _pr_to_out(full)
 
 

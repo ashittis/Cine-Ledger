@@ -267,7 +267,7 @@ export function ShootScheduleGrid({
       // Backend default keeps shoot_type=SHOOTING; the column stays in the
       // DB for historical data + the Allocate Budget Wizard (Phase C).
       {
-        key: "allocated_budget", header: "Budget Allocated", type: "number", width: 150,
+        key: "allocated_budget", header: "Budget Allocated", type: "number", money: true, width: 150,
         locked: (r) => readOnly || r.is_locked,
         cellClass: "text-right font-mono tabular-nums",
         placeholder: "0",

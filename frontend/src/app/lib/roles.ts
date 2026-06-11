@@ -10,7 +10,7 @@
 
 /** Create / rename / delete schedules and edit shoot days. */
 export const SCHEDULE_EDIT_ROLES: ReadonlySet<string> = new Set([
-  "admin", "producer", "accountant",
+  "admin", "producer", "accounts_team", "accountant",
 ]);
 
 /** Edit Estimated Budget rows. Cashier joins per spec §14. */

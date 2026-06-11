@@ -17,6 +17,13 @@ import { formatDate as formatSheetDate } from "@/app/lib/formatters";
 import { SheetViewport } from "@/app/components/shared/sheet/SheetViewport";
 import { useResizableRows } from "@/app/components/shared/sheet/useResizableRows";
 
+/** Indian comma-formatted number (en-IN locale, no currency symbol).
+ * e.g. 1000000 → "10,00,000"; 10000.5 → "10,000.5" */
+function fmtIndian(v: number | null | undefined): string {
+  if (v === null || v === undefined) return "";
+  return new Intl.NumberFormat("en-IN", { maximumFractionDigits: 2, minimumFractionDigits: 0 }).format(v);
+}
+
 export interface SheetHandle {
   /** Focus the cell at (rowKey, fieldKey) — used by consumers to jump the user to a problem cell. */
   focusCell: (rowKey: string | number, fieldKey: string) => void;
@@ -31,6 +38,10 @@ export interface SheetColumn<R> {
   type: ColType;
   placeholder?: string;
   numeric?: boolean;
+  /** When true the cell renders with Indian comma formatting (e.g. 10,00,000)
+   * while idle; switches to a plain number on focus so the user can edit
+   * without fighting the formatter. Has no effect on non-number columns. */
+  money?: boolean;
   options?: (row: R) => (string | number)[];
   locked?: (row: R) => boolean;
   compute?: (row: R) => number | null;
@@ -907,22 +918,42 @@ function EditableSheetInner<R extends Record<string, any>>(
                           // keypad on mobile; we validate numeric input below.
                           type="text"
                           inputMode={c.type === "number" ? "decimal" : undefined}
-                          value={
-                            c.type === "number" && numDraft && numDraft.key === cellKey(ri, ci)
-                              ? numDraft.raw
-                              : value === null || value === undefined ? "" : (value as any)
-                          }
+                          value={(() => {
+                            const inDraft = c.type === "number" && numDraft && numDraft.key === cellKey(ri, ci);
+                            if (inDraft) {
+                              if (c.money) {
+                                const r = numDraft!.raw;
+                                if (r === "" || r === "-" || r === ".") return r;
+                                const n = Number(r);
+                                return isNaN(n) ? r : fmtIndian(n);
+                              }
+                              return numDraft!.raw;
+                            }
+                            if (value === null || value === undefined || value === "") return "";
+                            if (c.money && c.type === "number") return fmtIndian(value as number);
+                            return value as any;
+                          })()}
                           placeholder={c.placeholder}
-                          onFocus={() => { setActive({ ri, ci }); setRange({ r0: ri, c0: ci, r1: ri, c1: ci }); }}
+                          onFocus={() => {
+                            setActive({ ri, ci });
+                            setRange({ r0: ri, c0: ci, r1: ri, c1: ci });
+                            // Seed numDraft so money cells switch from formatted to raw on click
+                            if (c.type === "number" && c.money) {
+                              const raw = value === null || value === undefined ? "" : String(value);
+                              setNumDraft({ key: cellKey(ri, ci), raw });
+                            }
+                          }}
                           onBlur={() => { if (c.type === "number") setNumDraft(null); }}
                           onChange={(e) => {
                             const raw = e.target.value;
                             if (c.type === "number") {
+                              // Strip Indian commas from money cells before validation.
+                              const stripped = c.money ? raw.replace(/,/g, "") : raw;
                               // Allow empty, an optional leading minus and a single
                               // decimal point; reject anything else (letters, etc.).
-                              if (!/^-?\d*\.?\d*$/.test(raw)) return;
-                              setNumDraft({ key: cellKey(ri, ci), raw });
-                              wrappedCellChange(k, c.key, raw === "" ? null : Number(raw));
+                              if (!/^-?\d*\.?\d*$/.test(stripped)) return;
+                              setNumDraft({ key: cellKey(ri, ci), raw: stripped });
+                              wrappedCellChange(k, c.key, stripped === "" ? null : Number(stripped));
                             } else {
                               wrappedCellChange(k, c.key, raw);
                             }

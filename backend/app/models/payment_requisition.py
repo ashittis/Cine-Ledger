@@ -34,19 +34,29 @@ For ADVANCE PRs, `advance_holder_id` is the user who receives the float
 import uuid
 from decimal import Decimal
 from enum import Enum as PyEnum
-from datetime import datetime
-from sqlalchemy import String, Text, DateTime, Enum, ForeignKey, UniqueConstraint, Index, Integer, Numeric
+from datetime import datetime, date
+from sqlalchemy import String, Text, DateTime, Date, Enum, ForeignKey, UniqueConstraint, Index, Integer, Numeric
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.database import Base
+from app.models.entry import PaymentMode
+from app.models.fund_release import FundDirection
 
 
 class PRType(str, PyEnum):
     """Why this PR exists.
         VENDOR_PAYMENT — bundling vendor expense entries for batch payment.
         ADVANCE        — daily-shoot float advance to a per-project Accountant.
+        FUND_RELEASE   — Account's Team request to release float to a cashier;
+                         the per-project Accountant approves, which writes the
+                         FundRelease into the Cash Ledger.
+        HO_EXPENSE     — Account's Team head-office expense amount, raised from
+                         the H/O Cash Ledger through a FC/CEO/Producer chain;
+                         once PAID the amount counts as "received" there.
     """
     VENDOR_PAYMENT = "vendor_payment"
     ADVANCE = "advance"
+    FUND_RELEASE = "fund_release"
+    HO_EXPENSE = "ho_expense"
 
 
 class PRStatus(str, PyEnum):
@@ -97,6 +107,19 @@ class PaymentRequisition(Base):
     advance_amount: Mapped[Decimal | None] = mapped_column(
         Numeric(18, 2), nullable=True,
     )
+
+    # FUND_RELEASE-type PRs carry the float-movement details here. On the
+    # Accountant's approval these reconstruct the FundRelease row written to the
+    # Cash Ledger (amount = advance_amount, cashier = advance_holder_id). NULL
+    # for VENDOR_PAYMENT / ADVANCE PRs.
+    release_direction: Mapped[FundDirection | None] = mapped_column(
+        Enum(FundDirection), nullable=True
+    )
+    release_mode: Mapped[PaymentMode | None] = mapped_column(
+        Enum(PaymentMode), nullable=True
+    )
+    release_reference_no: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    release_date: Mapped[date | None] = mapped_column(Date, nullable=True)
 
     title: Mapped[str] = mapped_column(String(300), default="", nullable=False)
     note: Mapped[str | None] = mapped_column(Text, nullable=True)

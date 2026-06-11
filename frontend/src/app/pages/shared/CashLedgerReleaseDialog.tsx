@@ -82,19 +82,29 @@ export function CashLedgerReleaseDialog({
   const onSubmit = async (data: FormData) => {
     setLoading(true);
     try {
-      await api.post(`/projects/${projectId}/fund-releases`, {
-        cashier_id: data.cashier_id,
-        amount: data.amount,
-        mode: data.mode,
-        direction: data.direction,
-        reference_no: data.reference_no || null,
-        note: data.note || null,
-        release_date: data.release_date,
-      });
-      toast.success(direction === "return" ? "Return recorded" : "Funds released");
+      // Fund releases now flow through the PR approval cycle: the Account's
+      // Team raises a fund-release PR and the per-project Accountant approves
+      // it — only then does the float move (the FundRelease row is written on
+      // approval). Create the DRAFT PR, then raise it into the chain.
+      const created = await api.post<{ id: string; pr_no: number }>(
+        `/projects/${projectId}/payment-requisitions`,
+        {
+          pr_type: "fund_release",
+          advance_amount: data.amount,
+          advance_holder_id: data.cashier_id,
+          title: data.note?.trim() || (data.direction === "return" ? "Float return" : "Float release"),
+          note: data.note || null,
+          release_direction: data.direction,
+          release_mode: data.mode,
+          release_reference_no: data.reference_no || null,
+          release_date: data.release_date,
+        },
+      );
+      await api.post(`/payment-requisitions/${created.id}/raise`, {});
+      toast.success(`Fund release PR-${created.pr_no} sent to the accountant for approval`);
       onSaved();
     } catch (err: any) {
-      toast.error(err?.message || "Could not save");
+      toast.error(err?.message || "Could not raise the request");
     } finally {
       setLoading(false);
     }
@@ -105,7 +115,7 @@ export function CashLedgerReleaseDialog({
       <DialogContent className="max-w-md">
         <DialogHeader>
           <DialogTitle>
-            {direction === "return" ? "Record Float Return" : "Release Funds to Cashier"}
+            {direction === "return" ? "Request Float Return" : "Request Fund Release"}
           </DialogTitle>
         </DialogHeader>
 
@@ -204,7 +214,7 @@ export function CashLedgerReleaseDialog({
 
           {amount > 0 && (
             <div className="text-[11px] bg-secondary/50 border border-border rounded-md px-3 py-2">
-              After this {direction === "return" ? "return" : "release"}, the cashier's float will be{" "}
+              Once the accountant approves, the cashier's float will be{" "}
               <span className={`font-mono font-semibold ${projectedCashInHand < 0 ? "text-danger" : "text-foreground"}`}>
                 {formatINRZero(projectedCashInHand)}
               </span>.
@@ -219,7 +229,7 @@ export function CashLedgerReleaseDialog({
               Cancel
             </Button>
             <Button type="submit" disabled={loading}>
-              {loading ? "Saving…" : direction === "return" ? "Record Return" : "Release Funds"}
+              {loading ? "Sending…" : "Send for approval"}
             </Button>
           </DialogFooter>
         </form>

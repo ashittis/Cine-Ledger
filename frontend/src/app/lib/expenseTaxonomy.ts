@@ -9,6 +9,8 @@ export const HEADS: string[] = [
   "TECHNICIAN DEPARTMENT",
   "SHOOTING EXPENSES",
   "POST PRODUCTION",
+  "PUBLICITY / MARKETING EXPENSES",
+  "INTEREST PAID",
 ];
 
 export const SUBHEADS: Record<string, string[]> = {
@@ -115,6 +117,23 @@ export const SUBHEADS: Record<string, string[]> = {
     "PUBLICITY",
     "GST PAID",
   ],
+  "PUBLICITY / MARKETING EXPENSES": [
+    "TV CHANNELS",
+    "NEWS PAPERS",
+    "TV/NEWS PAPERS",
+    "SOCIAL MEDIA",
+    "TRAVELLING EXPENSE",
+    "HOTEL BILLS",
+    "LOCATION HIRE",
+    "ANCHOR PAYMENT",
+    "FOOD EXPENSES",
+    "OTHER EXPENSES",
+  ],
+  "INTEREST PAID": [
+    "FINANCIER",
+    "BANKS",
+    "FINANCIAL INSTITUTIONS",
+  ],
 };
 
 export function getSubheads(head: string | undefined | null): string[] {
@@ -122,9 +141,16 @@ export function getSubheads(head: string | undefined | null): string[] {
 }
 
 // ── Production-phase grouping (mirrors backend/app/constants/expense_taxonomy.py) ──
-export type Phase = "Pre Production" | "Running Process" | "Post Production";
+// Publicity/Marketing and Interest Paid form their OWN Budget-Breakdown groups,
+// so each gets a dedicated phase named after the head itself.
+export type Phase =
+  | "Pre Production" | "Running Process" | "Post Production"
+  | "Publicity / Marketing Expenses" | "Interest Paid";
 
-export const PHASES: Phase[] = ["Pre Production", "Running Process", "Post Production"];
+export const PHASES: Phase[] = [
+  "Pre Production", "Running Process", "Post Production",
+  "Publicity / Marketing Expenses", "Interest Paid",
+];
 
 export const HEAD_TO_PHASE: Record<string, Phase> = {
   "PRE PRODUCTION":        "Pre Production",
@@ -132,6 +158,8 @@ export const HEAD_TO_PHASE: Record<string, Phase> = {
   "TECHNICIAN DEPARTMENT": "Pre Production",
   "SHOOTING EXPENSES":     "Running Process",
   "POST PRODUCTION":       "Post Production",
+  "PUBLICITY / MARKETING EXPENSES": "Publicity / Marketing Expenses",
+  "INTEREST PAID":         "Interest Paid",
 };
 
 export const DEFAULT_PHASE: Phase = "Pre Production";

@@ -12,6 +12,8 @@ HEADS: list[str] = [
     "TECHNICIAN DEPARTMENT",
     "SHOOTING EXPENSES",
     "POST PRODUCTION",
+    "PUBLICITY / MARKETING EXPENSES",
+    "INTEREST PAID",
 ]
 
 SUBHEADS: dict[str, list[str]] = {
@@ -122,6 +124,23 @@ SUBHEADS: dict[str, list[str]] = {
         "PUBLICITY",
         "GST PAID",
     ],
+    "PUBLICITY / MARKETING EXPENSES": [
+        "TV CHANNELS",
+        "NEWS PAPERS",
+        "TV/NEWS PAPERS",
+        "SOCIAL MEDIA",
+        "TRAVELLING EXPENSE",
+        "HOTEL BILLS",
+        "LOCATION HIRE",
+        "ANCHOR PAYMENT",
+        "FOOD EXPENSES",
+        "OTHER EXPENSES",
+    ],
+    "INTEREST PAID": [
+        "FINANCIER",
+        "BANKS",
+        "FINANCIAL INSTITUTIONS",
+    ],
 }
 
 
@@ -142,7 +161,13 @@ def is_valid_pair(head: str, sub_head: str) -> bool:
 # (see custom_taxonomy.head_phases); this constant only covers the static
 # taxonomy above.
 
-PHASES: list[str] = ["Pre Production", "Running Process", "Post Production"]
+# Publicity/Marketing and Interest Paid form their OWN groups on the Budget
+# Breakdown (the group is named after the head itself), so each gets a
+# dedicated phase rather than folding into the three production phases.
+PHASES: list[str] = [
+    "Pre Production", "Running Process", "Post Production",
+    "Publicity / Marketing Expenses", "Interest Paid",
+]
 
 HEAD_TO_PHASE: dict[str, str] = {
     "PRE PRODUCTION":        "Pre Production",
@@ -150,6 +175,8 @@ HEAD_TO_PHASE: dict[str, str] = {
     "TECHNICIAN DEPARTMENT": "Pre Production",
     "SHOOTING EXPENSES":     "Running Process",
     "POST PRODUCTION":       "Post Production",
+    "PUBLICITY / MARKETING EXPENSES": "Publicity / Marketing Expenses",
+    "INTEREST PAID":         "Interest Paid",
 }
 
 # Boot-time sanity: every static head must have a phase mapping, and no

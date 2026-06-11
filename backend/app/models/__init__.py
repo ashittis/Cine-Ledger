@@ -27,6 +27,7 @@ from app.models.fund_request import FundRequest, FundRequestStatus
 from app.models.fund_release import FundRelease, FundDirection
 from app.models.payment_requisition import PaymentRequisition, PRType, PRStatus
 from app.models.pr_approval_step import PRApprovalStep, PRStepStatus
+from app.models.total_movie_budget_line import TotalMovieBudgetLine
 
 __all__ = [
     "User", "Role", "ProjectAssignment",
@@ -50,4 +51,5 @@ __all__ = [
     "FundRelease", "FundDirection",
     "PaymentRequisition", "PRType", "PRStatus",
     "PRApprovalStep", "PRStepStatus",
+    "TotalMovieBudgetLine",
 ]

@@ -11,10 +11,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/app/components/ui/dialog";
 import { Switch } from "@/app/components/ui/switch";
 import { toast } from "sonner";
-import { UserPlus, Pencil, FolderPlus, Users, Folders, Trash2, Bookmark } from "lucide-react";
+import { UserPlus, Pencil, FolderPlus, Users, Folders, Trash2 } from "lucide-react";
 import { cn } from "@/app/components/ui/utils";
 import { useConfirm } from "@/app/context/ConfirmDialog";
-import { AdminTemplatesTab } from "@/app/pages/admin/AdminTemplatesTab";
 
 interface User {
   id: string; name: string; email: string; role: Role;
@@ -49,7 +48,7 @@ const fmtBudget = (v: string) =>
 
 export function AdminConsole() {
   const confirm = useConfirm();
-  const [tab, setTab] = useState<"users" | "projects" | "templates">("users");
+  const [tab, setTab] = useState<"users" | "projects">("users");
   const [users, setUsers] = useState<User[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
 
@@ -201,7 +200,7 @@ export function AdminConsole() {
 
       {/* Tab bar */}
       <div className="flex gap-0 mb-4 border-b border-border">
-        {([["users", Users, "Users"], ["projects", Folders, "Projects"], ["templates", Bookmark, "Budget Templates"]] as const).map(([key, Icon, label]) => (
+        {([["users", Users, "Users"], ["projects", Folders, "Projects"]] as const).map(([key, Icon, label]) => (
           <button
             key={key}
             onClick={() => setTab(key)}
@@ -355,7 +354,6 @@ export function AdminConsole() {
       )}
 
       {/* TEMPLATES TAB */}
-      {tab === "templates" && <AdminTemplatesTab />}
 
       {/* INVITE DIALOG */}
       <Dialog open={inviteOpen} onOpenChange={setInviteOpen}>

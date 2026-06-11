@@ -600,15 +600,15 @@ export function SpreadsheetEntryGrid({
     // Budget — editable. Seeded from the linked budget line's amount when a
     // Party Name is picked (applyParticular), but overwritable; on Save the
     // typed value is pushed back to the budget line's budgeted_amount.
-    { key: "budget_allocated", header: "Budget", type: "number", width: 120, placeholder: "0" },
-    { key: "total_bill_amount", header: "Total Bill Received", type: "number", width: 150, placeholder: "0" },
+    { key: "budget_allocated", header: "Budget", type: "number", money: true, width: 120, placeholder: "0" },
+    { key: "total_bill_amount", header: "Total Bill Received", type: "number", money: true, width: 150, placeholder: "0" },
     // Auto + read-only: the vendor's cumulative paid-to-date, seeded from the
     // budget line's paid_amount when a Party Name is picked (applyParticular).
-    { key: "advance_paid", header: "Advanced /Paid Till Date", type: "number", width: 160, placeholder: "0", locked: () => true },
+    { key: "advance_paid", header: "Advanced /Paid Till Date", type: "number", money: true, width: 160, placeholder: "0", locked: () => true },
     // Balance Amt Payable — auto = Total Bill − Advance (read-only, ₹ Indian-grouped).
     { key: "balance_amt_payable", header: "Balance Amt Payable", type: "computed", width: 150, format: inr,
       compute: (r) => round2(num(r.total_bill_amount) - num(r.advance_paid)) },
-    { key: "amount_to_be_paid", header: "Amount to be paid now", type: "number", width: 160, placeholder: "0" },
+    { key: "amount_to_be_paid", header: "Amount to be paid now", type: "number", money: true, width: 160, placeholder: "0" },
     // Pending — auto = Balance − Amount to be paid now (read-only, ₹ Indian-grouped).
     { key: "pending_amount", header: "Pending Amount", type: "computed", width: 140, format: inr,
       compute: (r) => round2((num(r.total_bill_amount) - num(r.advance_paid)) - num(r.amount_to_be_paid)) },

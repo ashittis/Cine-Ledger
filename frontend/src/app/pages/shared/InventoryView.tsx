@@ -484,11 +484,11 @@ export function InventoryView() {
           onChange={(next) => onChange(next)} onAdd={row.head_of_expense ? async (name) => { await taxonomy.addSubhead(row.head_of_expense, name); } : undefined}
           placeholder={row.head_of_expense ? "Select sub-head…" : "Pick head first"} addLabel="sub head" disabled={!row.head_of_expense} />
       ) },
-    { key: "budgeted_amount", header: "Budget", type: "number", width: 130, placeholder: "0" },
+    { key: "budgeted_amount", header: "Budget", type: "number", money: true, width: 130, placeholder: "0" },
     { key: "unit", header: "Unit / Description", type: "text", width: 440, placeholder: "e.g. pieces / metres" },
     { key: "no_of_units", header: "No. of Units", type: "number", width: 120, placeholder: "0" },
     { key: "total_units", header: "Total Units", type: "computed", width: 110, format: fmtPlain, compute: (r) => unitTotals.get(unitKey(r.unit)) ?? 0, cellClass: "font-semibold" },
-    { key: "rate", header: "Rate of Unit", type: "number", width: 130, placeholder: "0" },
+    { key: "rate", header: "Rate of Unit", type: "number", money: true, width: 130, placeholder: "0" },
     { key: "price", header: "Price", type: "computed", width: 130, format: fmtMoney, compute: (r) => priceOf(r) },
     { key: "cgst_rate", header: "CGST %", type: "select", width: 90, numeric: true, placeholder: "0", options: () => CGST_OPTS },
     { key: "cgst_amount", header: "CGST Amount", type: "computed", width: 120, format: fmtMoney, compute: cgstAmtOf },

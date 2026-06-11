@@ -468,7 +468,7 @@ export function EstimatedBudgetTab({
         placeholder: "0",
       },
       {
-        key: "call_sheet_amount", header: "CALL SHEET AMOUNT", type: "number", width: 140,
+        key: "call_sheet_amount", header: "CALL SHEET AMOUNT", type: "number", money: true, width: 140,
         locked: cellLocked,
         cellClass: "text-right font-mono tabular-nums",
         placeholder: "0.00",
@@ -479,6 +479,7 @@ export function EstimatedBudgetTab({
         key: "estimated_total",
         header: "ESTIMATED TOTAL",
         type: "number",
+        money: true,
         width: 150,
         locked: (r) => !canEdit || r.row_type !== "DATA" || !r.is_manual_total,
         cellClass: (r) =>

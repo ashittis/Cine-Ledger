@@ -187,8 +187,9 @@ export function CashLedger({ role, readOnly = false }: Props) {
             )}
             {canRelease && cashiers.length > 0 && effectiveCashierId && (
               <Button size="sm" className="gap-1.5"
-                onClick={() => setReleaseOpen(true)}>
-                <ArrowDownToLine size={13} strokeWidth={1.5} /> Release Funds
+                onClick={() => setReleaseOpen(true)}
+                title="Raise a fund-release request for the accountant to approve">
+                <ArrowDownToLine size={13} strokeWidth={1.5} /> Request Fund Release
               </Button>
             )}
           </div>

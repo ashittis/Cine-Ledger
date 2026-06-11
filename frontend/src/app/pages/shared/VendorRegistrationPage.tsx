@@ -405,7 +405,7 @@ export function VendorRegistrationPage() {
           placeholder={row.head_of_expense ? "Select sub-head…" : "Pick head first"}
           addLabel="sub head" disabled={!row.head_of_expense} />
       ) },
-    { key: "budgeted_amount", header: "Budget", type: "number", width: 140, placeholder: "0" },
+    { key: "budgeted_amount", header: "Budget", type: "number", money: true, width: 140, placeholder: "0" },
     { key: "bank_account_name", header: "Beneficiary Account Name", type: "text", width: 210 },
     { key: "bank_account_number", header: "Beneficiary Account Number", type: "text", width: 220 },
     { key: "ifsc_code", header: "Beneficiary IFSC Code", type: "text", width: 180 },

@@ -7,7 +7,7 @@ import { ChevronLeft, CheckCircle2, RotateCcw, CircleDollarSign, Send, Download 
 import { api } from "@/app/lib/api";
 import { useAuth } from "@/app/context/AuthContext";
 import { useProjectStream } from "@/app/hooks/useProjectStream";
-import { ROLE_LABELS, type Role } from "@/app/lib/constants";
+import { ROLE_LABELS, PAYMENT_MODES, type Role } from "@/app/lib/constants";
 import {
   formatINR, formatDate, formatDateTime, formatPrNumber,
 } from "@/app/lib/formatters";
@@ -22,6 +22,9 @@ import { cn } from "@/app/components/ui/utils";
 import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from "@/app/components/ui/table";
+import {
+  Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
+} from "@/app/components/ui/select";
 import { Dialog, DialogContent, DialogTitle } from "@/app/components/ui/dialog";
 import { DocumentViewer } from "@/app/components/shared/DocumentViewer";
 import { toast } from "sonner";
@@ -34,7 +37,7 @@ import { SpreadsheetEntryGrid } from "@/app/pages/accountant/SpreadsheetEntryGri
 // String-enum values from the backend arrive lowercase (Pydantic uses
 // PyEnum.value, not name). Match those values here.
 type PRStatus = "draft" | "in_approval" | "approved" | "paid" | "returned";
-type PRType = "vendor_payment" | "advance";
+type PRType = "vendor_payment" | "advance" | "fund_release" | "ho_expense";
 
 /** Human labels for the document doc_type values used on the Documents chips. */
 const DOC_LABELS: Record<string, string> = {
@@ -71,6 +74,13 @@ interface PRDetailData {
   status: PRStatus;
   prepared_by_id: string;
   prepared_by_name: string | null;
+  advance_holder_id: string | null;
+  advance_holder_name: string | null;
+  // FUND_RELEASE detail (null for other types).
+  release_direction: "release" | "return" | null;
+  release_mode: string | null;
+  release_reference_no: string | null;
+  release_date: string | null;
   title: string;
   note: string | null;
   raised_at: string | null;
@@ -147,11 +157,19 @@ export function PRDetail({ prId, backHref, backLabel = "Back" }: Props) {
     (isPreparer || isATorAdmin) &&
     (pr.status === "draft" || pr.status === "returned");
 
-  // Advance PRs have no line items — the preparer edits amount/title/note
-  // inline while the PR is editable (DRAFT or recalled → RETURNED).
+  // Advance + H/O expense PRs have no line items — the preparer edits
+  // amount/title/note inline while the PR is editable (DRAFT or RETURNED).
   const canEditAdvance =
     !!pr &&
-    pr.pr_type === "advance" &&
+    (pr.pr_type === "advance" || pr.pr_type === "ho_expense") &&
+    isPreparer &&
+    (pr.status === "draft" || pr.status === "returned");
+
+  // Fund-release PRs (raised by Account's Team) carry no vendor line items —
+  // the preparer edits the amount/recipient/details inline while editable.
+  const canEditFundRelease =
+    !!pr &&
+    pr.pr_type === "fund_release" &&
     isPreparer &&
     (pr.status === "draft" || pr.status === "returned");
 
@@ -263,7 +281,10 @@ export function PRDetail({ prId, backHref, backLabel = "Back" }: Props) {
                     </h1>
                     <PRStatusBadge status={pr.status} />
                     <Badge variant="outline" className="text-[10px] uppercase tracking-wider">
-                      {pr.pr_type === "advance" ? "Advance" : "Vendor Payment"}
+                      {pr.pr_type === "advance" ? "Advance"
+                        : pr.pr_type === "fund_release" ? "Fund Release"
+                        : pr.pr_type === "ho_expense" ? "H/O Expense"
+                        : "Vendor Payment"}
                     </Badge>
                   </div>
                   {pr.title && (
@@ -330,23 +351,33 @@ export function PRDetail({ prId, backHref, backLabel = "Back" }: Props) {
             <Card className="p-0 overflow-hidden">
               <div className="px-5 py-4 border-b border-border flex items-baseline justify-between gap-4 flex-wrap">
                 <h2 className="text-[15px] font-semibold text-foreground">
-                  Line Items
-                  <span className="ml-2 text-[12px] font-normal text-muted-foreground">
-                    {pr.line_items.length} entr{pr.line_items.length === 1 ? "y" : "ies"}
-                  </span>
+                  {pr.pr_type === "fund_release" ? "Fund Release" : "Line Items"}
+                  {pr.pr_type !== "fund_release" && (
+                    <span className="ml-2 text-[12px] font-normal text-muted-foreground">
+                      {pr.line_items.length} entr{pr.line_items.length === 1 ? "y" : "ies"}
+                    </span>
+                  )}
                 </h2>
                 <p className="text-[13px] tabular-nums">
                   <span className="text-muted-foreground">Total · </span>
                   <span className="font-semibold text-foreground">{formatINR(pr.total_amount)}</span>
                 </p>
               </div>
-              {pr.line_items.length === 0 ? (
+              {pr.pr_type === "fund_release" ? (
+                canEditFundRelease ? (
+                  <FundReleasePREdit pr={pr} onSaved={load} />
+                ) : (
+                  <FundReleaseSummary pr={pr} />
+                )
+              ) : pr.line_items.length === 0 ? (
                 canEditAdvance ? (
                   <AdvancePREdit pr={pr} onSaved={load} />
                 ) : (
                   <p className="px-5 py-10 text-center text-[13px] text-muted-foreground">
                     {pr.pr_type === "advance"
                       ? "Advance PRs don't carry vendor line items."
+                      : pr.pr_type === "ho_expense"
+                      ? "H/O expense PRs don't carry vendor line items — expenses are noted on the H/O Cash Ledger after the amount is received."
                       : "No line items attached yet."}
                   </p>
                 )
@@ -684,6 +715,121 @@ function AdvancePREdit({ pr, onSaved }: { pr: PRDetailData; onSaved: () => void 
       <div>
         <Label className="text-[11px]" htmlFor="adv_note">Note</Label>
         <Textarea id="adv_note" className="text-[13px] min-h-20"
+          value={note} onChange={(e) => setNote(e.target.value)} placeholder="Optional" />
+      </div>
+      <Button size="sm" onClick={save} disabled={saving}>
+        {saving ? "Saving…" : "Save changes"}
+      </Button>
+    </div>
+  );
+}
+
+const MODE_LABEL = (v: string | null): string =>
+  PAYMENT_MODES.find((m) => m.value === v)?.label ?? (v ?? "—");
+const DIR_LABEL = (v: string | null): string =>
+  v === "return" ? "Return (Cashier → HO)" : "Release (HO → Cashier)";
+
+/** Read-only fund-release summary — shown to the approving Accountant and on
+ * non-editable states. */
+function FundReleaseSummary({ pr }: { pr: PRDetailData }) {
+  return (
+    <div className="px-5 py-5 grid grid-cols-2 md:grid-cols-3 gap-x-6 gap-y-3 text-[12px]">
+      <KV label="Recipient (cashier)" value={pr.advance_holder_name ?? "—"} />
+      <KV label="Direction" value={DIR_LABEL(pr.release_direction)} />
+      <KV label="Amount" value={formatINR(pr.total_amount)} />
+      <KV label="Payment mode" value={MODE_LABEL(pr.release_mode)} />
+      <KV label="Reference" value={pr.release_reference_no || "—"} />
+      <KV label="Date" value={pr.release_date ? formatDate(pr.release_date) : "—"} />
+    </div>
+  );
+}
+
+/** Inline editor for a fund-release PR — preparer (Account's Team) edits the
+ * amount / direction / mode / reference / date while DRAFT or RETURNED. The
+ * recipient cashier is fixed at creation. */
+function FundReleasePREdit({ pr, onSaved }: { pr: PRDetailData; onSaved: () => void }) {
+  const [amount, setAmount] = useState(String(pr.total_amount ?? ""));
+  const [direction, setDirection] = useState(pr.release_direction ?? "release");
+  const [mode, setMode] = useState(pr.release_mode ?? "cash");
+  const [reference, setReference] = useState(pr.release_reference_no ?? "");
+  const [date, setDate] = useState(pr.release_date ?? "");
+  const [note, setNote] = useState(pr.note ?? "");
+  const [saving, setSaving] = useState(false);
+
+  const save = async () => {
+    const amt = parseFloat(amount);
+    if (!amt || amt <= 0) {
+      toast.error("Amount must be greater than 0");
+      return;
+    }
+    setSaving(true);
+    try {
+      await api.patch(`/payment-requisitions/${pr.id}`, {
+        advance_amount: amt,
+        release_direction: direction,
+        release_mode: mode,
+        release_reference_no: reference || null,
+        release_date: date || null,
+        note: note || null,
+      });
+      toast.success("Fund release updated");
+      onSaved();
+    } catch (err) {
+      toast.error((err as { message?: string })?.message || "Update failed");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="px-5 py-5 space-y-4 max-w-xl">
+      <p className="text-[12px] text-muted-foreground">
+        Recipient: <span className="font-medium text-foreground">{pr.advance_holder_name ?? "—"}</span>.
+        Edit the details below, then re-raise for the accountant's approval.
+      </p>
+      <div className="grid grid-cols-2 gap-3">
+        <div>
+          <Label className="text-[11px]" htmlFor="fr_amount">Amount (₹)</Label>
+          <Input id="fr_amount" type="number" step="0.01" className="h-9 text-[13px]"
+            value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0" />
+        </div>
+        <div>
+          <Label className="text-[11px]" htmlFor="fr_date">Date</Label>
+          <Input id="fr_date" type="date" className="h-9 text-[13px]"
+            value={date} onChange={(e) => setDate(e.target.value)} />
+        </div>
+      </div>
+      <div className="grid grid-cols-2 gap-3">
+        <div>
+          <Label className="text-[11px]">Direction</Label>
+          <Select value={direction} onValueChange={(v) => setDirection(v as "release" | "return")}>
+            <SelectTrigger className="h-9 text-[12px]"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="release">Release (HO → Cashier)</SelectItem>
+              <SelectItem value="return">Return (Cashier → HO)</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+        <div>
+          <Label className="text-[11px]">Payment mode</Label>
+          <Select value={mode} onValueChange={setMode}>
+            <SelectTrigger className="h-9 text-[12px]"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              {PAYMENT_MODES.map((m) => (
+                <SelectItem key={m.value} value={m.value}>{m.label}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+      </div>
+      <div>
+        <Label className="text-[11px]" htmlFor="fr_ref">Reference (cheque/UTR/UPI)</Label>
+        <Input id="fr_ref" className="h-9 text-[13px]"
+          value={reference} onChange={(e) => setReference(e.target.value)} placeholder="optional" />
+      </div>
+      <div>
+        <Label className="text-[11px]" htmlFor="fr_note">Note</Label>
+        <Textarea id="fr_note" className="text-[13px] min-h-20"
           value={note} onChange={(e) => setNote(e.target.value)} placeholder="Optional" />
       </div>
       <Button size="sm" onClick={save} disabled={saving}>

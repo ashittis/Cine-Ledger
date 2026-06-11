@@ -11,6 +11,8 @@ from decimal import Decimal
 from app.models.user import Role
 from app.models.payment_requisition import PRType, PRStatus
 from app.models.pr_approval_step import PRStepStatus
+from app.models.entry import PaymentMode
+from app.models.fund_release import FundDirection
 
 
 # ── Approval-step shape (embedded inside PR detail responses) ────────────
@@ -49,9 +51,14 @@ class PaymentRequisitionCreate(BaseModel):
     title: str = ""
     note: str | None = None
     entry_ids: list[str] = []
-    advance_holder_id: str | None = None  # ADVANCE only; defaults to preparer
-    advance_amount: Decimal | None = None  # ADVANCE only; reserved for Phase 4
+    advance_holder_id: str | None = None  # ADVANCE / FUND_RELEASE: recipient cashier
+    advance_amount: Decimal | None = None  # ADVANCE / FUND_RELEASE: the amount
     approver_roles: list[Role] | None = None
+    # FUND_RELEASE only — the float-movement details (required for that type).
+    release_direction: FundDirection | None = None
+    release_mode: PaymentMode | None = None
+    release_reference_no: str | None = None
+    release_date: date | None = None
 
     @field_validator("advance_amount")
     @classmethod
@@ -65,7 +72,12 @@ class PaymentRequisitionUpdate(BaseModel):
     """Body for PATCH /payment-requisitions/{id} (preparer, DRAFT/RETURNED only)."""
     title: str | None = None
     note: str | None = None
-    advance_amount: Decimal | None = None  # ADVANCE PRs only
+    advance_amount: Decimal | None = None  # ADVANCE / FUND_RELEASE
+    advance_holder_id: str | None = None   # FUND_RELEASE: recipient cashier
+    release_direction: FundDirection | None = None
+    release_mode: PaymentMode | None = None
+    release_reference_no: str | None = None
+    release_date: date | None = None
 
     @field_validator("advance_amount")
     @classmethod
@@ -187,6 +199,11 @@ class PaymentRequisitionOut(BaseModel):
     advance_holder_id: str | None = None
     advance_holder_name: str | None = None
     advance_amount: Decimal | None = None
+    # FUND_RELEASE detail (NULL otherwise) — surfaced for the PR detail view.
+    release_direction: FundDirection | None = None
+    release_mode: PaymentMode | None = None
+    release_reference_no: str | None = None
+    release_date: date | None = None
     title: str
     note: str | None = None
     raised_at: datetime | None = None

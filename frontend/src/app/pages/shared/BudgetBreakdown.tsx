@@ -18,7 +18,13 @@ const fmt = (n: number | null) =>
 interface SubHeadRollup { sub_head_of_expense: string; budgeted: number; paid: number; balance: number; line_count: number; }
 interface HeadRollup { head_of_expense: string; budgeted: number; paid: number; balance: number; sub_heads: SubHeadRollup[]; }
 interface Summary { heads: HeadRollup[]; total_budgeted: number; total_paid: number; total_balance: number; }
-interface Project { id: string; name: string; code: string; budget_total?: number; total_spent?: number; extra_columns?: ExtraColumnDef[]; }
+interface Project {
+  id: string; name: string; code: string;
+  budget_total?: number; total_spent?: number;
+  // Plane B — float released by the accounts team (releases − returns).
+  net_advance?: number; gross_released?: number; total_returned?: number;
+  extra_columns?: ExtraColumnDef[];
+}
 
 interface BreakdownEntry {
   id: string;
@@ -41,7 +47,11 @@ export function BudgetBreakdown() {
   const { user } = useAuth();
   const router = useRouter();
   const { projectId } = useParams() as { projectId: string };
-  const roleBase = user?.role === "accounts_team" ? "/accounts-team" : "/accountant";
+  const roleBase =
+    user?.role === "accounts_team" ? "/accounts-team"
+    : user?.role === "ceo" ? "/ceo"
+    : user?.role === "finance_controller" ? "/finance-controller"
+    : "/accountant";
   const backHref = roleBase;
   const taxonomy = useProjectTaxonomy(projectId);
 
@@ -57,7 +67,8 @@ export function BudgetBreakdown() {
   useEffect(() => {
     if (!projectId) return;
     setLoading(true);
-    api.get<Summary>(`/projects/${projectId}/budget-summary`)
+    // Budgeted / paid per head come from the Total Movie Budget sheet.
+    api.get<Summary>(`/projects/${projectId}/total-movie-budget/summary`)
       .then(setSummary)
       .catch(() => setSummary(null))
       .finally(() => setLoading(false));
@@ -137,8 +148,10 @@ export function BudgetBreakdown() {
           <div className="max-w-5xl mx-auto space-y-4">
             {/* Hero: total movie budget & spent — clickable shortcut to editor */}
             {(() => {
-              const total = Number(project?.budget_total ?? 0);
-              const spent = Number(project?.total_spent ?? 0);
+              // Total = Σ budgeted from the Total Movie Budget sheet.
+              // Spent  = float released by the accounts team (releases − returns).
+              const total = Number(summary?.total_budgeted ?? 0);
+              const spent = Number(project?.net_advance ?? 0);
               const remaining = total - spent;
               const tone = budgetTone(spent, total);
               const pct = budgetTonePct(spent, total);
@@ -178,11 +191,11 @@ export function BudgetBreakdown() {
 
             {/* Three phase cards — click to drill into the heads of that phase. */}
             {(() => {
-              const byPhase: Record<Phase, HeadRollup[]> = {
-                "Pre Production": [],
-                "Running Process": [],
-                "Post Production": [],
-              };
+              // Built from PHASES so new group cards (e.g. Publicity / Marketing,
+              // Interest Paid) render without touching this page.
+              const byPhase = Object.fromEntries(
+                PHASES.map((p) => [p, [] as HeadRollup[]]),
+              ) as Record<Phase, HeadRollup[]>;
               for (const h of summary.heads) {
                 byPhase[taxonomy.phaseOf(h.head_of_expense)].push(h);
               }
