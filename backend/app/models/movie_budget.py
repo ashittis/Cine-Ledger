@@ -19,13 +19,18 @@ from app.database import Base
 
 class MovieBudgetSectionType(str, PyEnum):
     SUMMARY = "SUMMARY"
+    # v2 section types — taxonomy-wired workbook.
+    DETAIL = "DETAIL"                      # taxonomy detail section (head blocks + sub-head rows)
+    LOCATION_BLOCK = "LOCATION_BLOCK"      # one location's copy of a head's sub-head template
+    ARTIST_BREAKDOWN = "ARTIST_BREAKDOWN"  # anchor; content computed per-request from budget lines
+    CUSTOM = "CUSTOM"
+    # Deprecated v1 types — kept so existing PG enum values stay mappable.
     ATL_MAIN = "ATL_MAIN"
     ATL_DAYRATE = "ATL_DAYRATE"
     PRE_PROD = "PRE_PROD"
     SHOOTING_MAIN = "SHOOTING_MAIN"
     SHOOTING_JR_DAYRATE = "SHOOTING_JR_DAYRATE"
     POST_PRODUCTION = "POST_PRODUCTION"
-    CUSTOM = "CUSTOM"
 
 
 class MovieBudgetRowType(str, PyEnum):
@@ -60,6 +65,15 @@ class MovieBudgetSection(Base):
         nullable=False,
     )
     display_name: Mapped[str] = mapped_column(String(100), nullable=False)
+    # Stable tab label (location blocks rename display_name freely; the tab
+    # keeps its own name). Falls back to the first section's display_name.
+    tab_label: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    # Set on LOCATION_BLOCK sections: the taxonomy head this block budgets,
+    # so an emptied block still knows its head.
+    taxonomy_head: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    # Seeder structure version — workbooks below the current version are
+    # wiped and reseeded on next access (see ensure_workbook_seeded).
+    seed_version: Mapped[int] = mapped_column(Integer, default=1, server_default="1", nullable=False)
     tab_order: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     section_order: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     # column_config: list[{key, label, type, width, editable, visible, computed, formula?, select_options?}]
@@ -67,9 +81,9 @@ class MovieBudgetSection(Base):
 
     # Phase 2 — customisability
     is_hidden: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
-    # Opt-in cross-tab link: when set, this section's grand DATA-row sum is
-    # written to that Summary row's group_wise_total on every bulk-save.
-    # Standard detail sections do not need this — they roll up by acct_number.
+    # INERT since v2: the old cross-tab Summary sync was replaced by the
+    # per-request estimate/spent maps. Column kept to avoid migration churn;
+    # nothing reads or writes it.
     summary_row_id: Mapped[str | None] = mapped_column(
         String, ForeignKey("movie_budget_rows.id", ondelete="SET NULL"), nullable=True,
     )
@@ -125,6 +139,10 @@ class MovieBudgetRow(Base):
     )
 
     acct_number: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    # Taxonomy linkage (v2): DATA rows carry head+sub; GROUP_HEADER rows carry
+    # head. SPENT is matched against PAID-PR entries by these strings.
+    head_of_expense: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    sub_head_of_expense: Mapped[str | None] = mapped_column(String(160), nullable=True)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     unit: Mapped[str | None] = mapped_column(String(50), nullable=True)
     no_of_units: Mapped[Decimal | None] = mapped_column(Numeric(10, 2), nullable=True)

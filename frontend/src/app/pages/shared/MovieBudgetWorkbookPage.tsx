@@ -18,8 +18,9 @@ import {
 import { toast } from "sonner";
 import {
   Plus, MoreVertical, Pencil, EyeOff, Trash2, Settings2, Lock, Undo2,
-  Download, BookmarkPlus, Bookmark,
+  Download, MapPin, ListTree,
 } from "lucide-react";
+import { ManageTaxonomyDialog } from "@/app/components/shared/ManageTaxonomyDialog";
 import {
   MovieBudgetSection,
   type MBRow,
@@ -31,13 +32,14 @@ import {
   ManageSectionsPanel,
   type SectionRowMeta,
 } from "@/app/components/shared/movie-budget/ManageSectionsPanel";
-import { SaveTemplateDialog } from "@/app/components/shared/movie-budget/SaveTemplateDialog";
-import { ApplyTemplateDialog } from "@/app/components/shared/movie-budget/ApplyTemplateDialog";
+import { ConsolidatedBlock } from "@/app/components/shared/movie-budget/ConsolidatedBlock";
 import {
-  ImportPreviewDialog,
-  type ImportDiff,
-} from "@/app/components/shared/movie-budget/ImportPreviewDialog";
+  ArtistBreakdownSection,
+  type ArtistBreakdownItem,
+} from "@/app/components/shared/movie-budget/ArtistBreakdownSection";
+import { AddLocationBlockDialog } from "@/app/components/shared/movie-budget/AddLocationBlockDialog";
 import { useUndoStack } from "@/app/components/shared/movie-budget/useUndoStack";
+import { useProjectTaxonomy } from "@/app/hooks/useProjectTaxonomy";
 
 interface WorkbookTab {
   tab_key: string;
@@ -49,18 +51,27 @@ interface WorkbookTab {
 interface WorkbookOut {
   project_id: string;
   tabs: WorkbookTab[];
+  estimate_by_head: Record<string, number>;
+  spent_by_head: Record<string, number>;
+  spent_by_head_sub: Record<string, Record<string, number>>;
+  artist_breakdown: ArtistBreakdownItem[];
 }
 
 // Roles allowed to edit the workbook. Aligns with backend _EDIT_ROLES in
-// routers/movie_budget.py — Cashier + Producer + Admin only. Accountant and
-// EP see a read-only sheet.
-const EDITABLE_ROLES = new Set(["accountant", "producer", "admin"]);
+// routers/movie_budget.py — the accounts side (Accountant + Accounts Team +
+// Admin) edits; Producer / CEO / Finance Controller see a read-only sheet.
+const EDITABLE_ROLES = new Set(["accountant", "accounts_team", "admin"]);
 
 export function MovieBudgetWorkbookPage() {
   const { user } = useAuth();
   const { projectId } = useParams() as { projectId: string };
-  const backHref = user?.role === "accounts_team" ? "/accounts-team" : "/accountant";
+  const backHref =
+    user?.role === "accounts_team" ? "/accounts-team"
+    : user?.role === "ceo" ? "/ceo"
+    : user?.role === "finance_controller" ? "/finance-controller"
+    : "/accountant";
   const readOnly = !user || !EDITABLE_ROLES.has(user.role);
+  const taxonomy = useProjectTaxonomy(projectId);
 
   const [tabs, setTabs] = useState<WorkbookTab[]>([]);
   const [activeTab, setActiveTab] = useState<string>("");
@@ -73,15 +84,17 @@ export function MovieBudgetWorkbookPage() {
   // Flat list of all sections — including hidden — for the Manage panel.
   const [allSections, setAllSections] = useState<SectionRowMeta[]>([]);
 
-  // Phase 3 — template + import dialogs.
-  const [saveTemplateOpen, setSaveTemplateOpen] = useState(false);
-  const [saveTemplateSection, setSaveTemplateSection] = useState<{ id: string; label: string } | null>(null);
-  const [applyTemplateOpen, setApplyTemplateOpen] = useState(false);
-  const [importDiff, setImportDiff] = useState<ImportDiff | null>(null);
-  const [importingSectionId, setImportingSectionId] = useState<string | null>(null);
-  // Hold the picked File across preview → commit so the user only picks once.
-  const [importFile, setImportFile] = useState<File | null>(null);
-  const importFileRef = useRef<HTMLInputElement | null>(null);
+  // v2 — live actuals from the workbook response.
+  const [estimateByHead, setEstimateByHead] = useState<Record<string, number>>({});
+  const [spentByHead, setSpentByHead] = useState<Record<string, number>>({});
+  const [spentByHeadSub, setSpentByHeadSub] = useState<Record<string, Record<string, number>>>({});
+  const [artistBreakdown, setArtistBreakdown] = useState<ArtistBreakdownItem[]>([]);
+  // "Add location" dialog — opened for a specific tab.
+  const [addLocationTab, setAddLocationTab] = useState<WorkbookTab | null>(null);
+  // Delete-location-block confirm.
+  const [pendingDeleteBlock, setPendingDeleteBlock] = useState<MBSection | null>(null);
+  // Manage custom taxonomy (rename/delete custom heads + sub-heads).
+  const [showManageTaxonomy, setShowManageTaxonomy] = useState(false);
 
   const undo = useUndoStack();
 
@@ -92,6 +105,10 @@ export function MovieBudgetWorkbookPage() {
     try {
       const data = await api.get<WorkbookOut>(`/projects/${projectId}/movie-budget`);
       setTabs(data.tabs);
+      setEstimateByHead(data.estimate_by_head ?? {});
+      setSpentByHead(data.spent_by_head ?? {});
+      setSpentByHeadSub(data.spent_by_head_sub ?? {});
+      setArtistBreakdown(data.artist_breakdown ?? []);
       if (data.tabs.length && !data.tabs.find((t) => t.tab_key === activeTab)) {
         setActiveTab(data.tabs[0].tab_key);
       }
@@ -129,6 +146,12 @@ export function MovieBudgetWorkbookPage() {
   // ── Section save (bulk-save with full payload) ────────────────────────
   const handleSectionSave = useCallback(
     async (sectionId: string, rows: MBRow[]) => {
+      // Replace temp ids with real UUIDs client-side so group_id references
+      // between new rows (GROUP_HEADER ↔ DATA/TOTAL) survive the save.
+      const idMap = new Map<string, string>();
+      for (const r of rows) {
+        if (r.id.startsWith("tmp_")) idMap.set(r.id, crypto.randomUUID());
+      }
       const payload = {
         rows: rows.map((r) => {
           const custom_fields: Record<string, unknown> = {};
@@ -138,12 +161,13 @@ export function MovieBudgetWorkbookPage() {
             }
           }
           return {
-            // Drop temp ids — server will mint a fresh UUID for those rows.
-            id: r.id.startsWith("tmp_") ? null : r.id,
+            id: idMap.get(r.id) ?? r.id,
             row_order: r.row_order,
             row_type: r.row_type,
-            group_id: r.group_id?.startsWith("tmp_") ? null : r.group_id,
+            group_id: r.group_id ? (idMap.get(r.group_id) ?? r.group_id) : null,
             acct_number: r.acct_number,
+            head_of_expense: r.head_of_expense,
+            sub_head_of_expense: r.sub_head_of_expense,
             description: r.description,
             unit: r.unit,
             no_of_units: r.no_of_units,
@@ -252,9 +276,11 @@ export function MovieBudgetWorkbookPage() {
     setRenamingTab(null);
     if (!name) return;
     try {
+      // Rename the TAB label (not the section heading) — location blocks
+      // keep their own display_name (the location heading).
       await api.patch(
         `/projects/${projectId}/movie-budget/sections/${sectionId}`,
-        { display_name: name },
+        { tab_label: name },
       );
       await load();
     } catch (err) {
@@ -345,92 +371,76 @@ export function MovieBudgetWorkbookPage() {
     toast.success("Sections updated");
   }, [projectId, allSections, load]);
 
-  // ── Phase 3: template + import handlers ─────────────────────────────
-  const handleSaveTemplate = useCallback(
-    async ({ name, description, scope }: { name: string; description?: string; scope: "section" | "workbook" }) => {
-      const body: Record<string, unknown> = { name, description };
-      if (scope === "section" && saveTemplateSection) {
-        body.source_section_id = saveTemplateSection.id;
-      } else {
-        body.project_id = projectId;
+  // ── v2: location blocks ───────────────────────────────────────────────
+  /** Heads available on a tab — distinct heads of its sections' rows (plus
+   *  LOCATION_BLOCK sections' taxonomy_head). Drives the Add-location dialog. */
+  const tabHeads = useCallback((t: WorkbookTab): string[] => {
+    const heads: string[] = [];
+    const seen = new Set<string>();
+    for (const s of t.sections) {
+      if (s.taxonomy_head && !seen.has(s.taxonomy_head)) {
+        seen.add(s.taxonomy_head);
+        heads.push(s.taxonomy_head);
       }
-      try {
-        await api.post("/movie-budget-templates", body);
-        toast.success(`Template '${name}' saved`);
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : "Save template failed";
-        toast.error(msg);
-        throw err;
+      for (const r of s.rows) {
+        if (r.head_of_expense && !seen.has(r.head_of_expense)) {
+          seen.add(r.head_of_expense);
+          heads.push(r.head_of_expense);
+        }
       }
-    },
-    [projectId, saveTemplateSection],
-  );
+    }
+    return heads;
+  }, []);
 
-  const handleApplyTemplate = useCallback(
-    async (templateId: string) => {
+  const handleRenameSection = useCallback(
+    async (sectionId: string, name: string) => {
       try {
-        await api.post(
-          `/projects/${projectId}/movie-budget/sections/from-template`,
-          { template_id: templateId },
-        );
+        await api.patch(`/projects/${projectId}/movie-budget/sections/${sectionId}`, {
+          display_name: name,
+        });
         await load();
-        toast.success("Template applied");
+        toast.success("Renamed");
       } catch (err) {
-        const msg = err instanceof Error ? err.message : "Apply template failed";
-        toast.error(msg);
-        throw err;
+        toast.error(err instanceof Error ? err.message : "Rename failed");
       }
     },
     [projectId, load],
   );
 
-  const handleSectionImport = useCallback((sectionId: string) => {
-    setImportingSectionId(sectionId);
-    importFileRef.current?.click();
-  }, []);
-
-  const onImportFile = useCallback(async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = "";   // reset so picking the same file twice re-fires
-    if (!file || !importingSectionId) return;
-    setImportFile(file);
-    const fd = new FormData();
-    fd.append("file", file);
+  const handleDeleteBlock = useCallback(async () => {
+    if (!pendingDeleteBlock) return;
     try {
-      const diff = await api.upload<ImportDiff>(
-        `/projects/${projectId}/movie-budget/sections/${importingSectionId}/import?preview=true`,
-        fd,
+      await api.delete(
+        `/projects/${projectId}/movie-budget/sections/${pendingDeleteBlock.id}`,
       );
-      setImportDiff(diff);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : "Import preview failed";
-      toast.error(msg);
-      setImportingSectionId(null);
-      setImportFile(null);
-    }
-  }, [projectId, importingSectionId]);
-
-  const confirmImport = useCallback(async () => {
-    if (!importingSectionId || !importFile) return;
-    const fd = new FormData();
-    fd.append("file", importFile);
-    try {
-      await api.upload(
-        `/projects/${projectId}/movie-budget/sections/${importingSectionId}/import?commit=true`,
-        fd,
-      );
+      setPendingDeleteBlock(null);
       await load();
-      toast.success("Import applied");
+      toast.success("Location block deleted");
     } catch (err) {
-      const msg = err instanceof Error ? err.message : "Import commit failed";
-      toast.error(msg);
-      throw err;
-    } finally {
-      setImportFile(null);
-      setImportingSectionId(null);
-      setImportDiff(null);
+      toast.error(err instanceof Error ? err.message : "Delete failed");
     }
-  }, [projectId, importingSectionId, importFile, load]);
+  }, [projectId, pendingDeleteBlock, load]);
+
+  const handleAddLocationBlock = useCallback(
+    async (locationName: string, head: string) => {
+      if (!addLocationTab) return;
+      try {
+        await api.post(`/projects/${projectId}/movie-budget/sections`, {
+          display_name: locationName,
+          tab_key: addLocationTab.tab_key,
+          kind: "location_block",
+          taxonomy_head: head,
+        });
+        await load();
+        toast.success(`Location block '${locationName}' added`);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Could not add location block";
+        toast.error(msg);
+        throw err;
+      }
+    },
+    [projectId, addLocationTab, load],
+  );
 
   // ── Global Ctrl+Z for undo ───────────────────────────────────────────
   useEffect(() => {
@@ -583,6 +593,13 @@ export function MovieBudgetWorkbookPage() {
               </Button>
               <Button
                 variant="ghost" size="sm"
+                onClick={() => setShowManageTaxonomy(true)}
+                title="Manage custom taxonomy — rename or delete custom heads and sub-heads"
+              >
+                <ListTree size={12} />
+              </Button>
+              <Button
+                variant="ghost" size="sm"
                 onClick={() => api.download(
                   `/projects/${projectId}/movie-budget.xlsx`,
                   `movie-budget.xlsx`,
@@ -590,20 +607,6 @@ export function MovieBudgetWorkbookPage() {
                 title="Export workbook as .xlsx"
               >
                 <Download size={12} />
-              </Button>
-              <Button
-                variant="ghost" size="sm"
-                onClick={() => setApplyTemplateOpen(true)}
-                title="Apply a template"
-              >
-                <Bookmark size={12} />
-              </Button>
-              <Button
-                variant="ghost" size="sm"
-                onClick={() => { setSaveTemplateSection(null); setSaveTemplateOpen(true); }}
-                title="Save entire workbook as template"
-              >
-                <BookmarkPlus size={12} />
               </Button>
               {undo.canUndo && (
                 <Button variant="ghost" size="sm" onClick={() => undo.undo()} title="Undo (Ctrl+Z)">
@@ -614,35 +617,70 @@ export function MovieBudgetWorkbookPage() {
           )}
         </div>
 
-        {tabs.map((t) => (
-          <TabsContent
-            key={t.tab_key}
-            value={t.tab_key}
-            className="m-0 flex-1 min-h-0 overflow-y-auto"
-          >
-            <div className="p-4 space-y-4">
-              {[...t.sections]
-                .sort((a, b) => a.section_order - b.section_order)
-                .map((s) => (
-                  <MovieBudgetSection
-                    key={s.id}
-                    section={s}
-                    readOnly={readOnly}
-                    onSave={handleSectionSave}
-                    onColumnConfigChange={handleColumnConfigChange}
-                    onDuplicateRow={handleDuplicateRow}
-                    onDeleteRow={handleDeleteRow}
-                    pushUndo={undo.push}
-                    onSaveAsTemplate={(sectionId, label) => {
-                      setSaveTemplateSection({ id: sectionId, label });
-                      setSaveTemplateOpen(true);
-                    }}
-                    onImportXlsx={handleSectionImport}
+        {tabs.map((t) => {
+          const sorted = [...t.sections].sort((a, b) => a.section_order - b.section_order);
+          const locationBlocks = sorted.filter((s) => s.section_type === "LOCATION_BLOCK");
+          const heads = tabHeads(t);
+          // The taxonomy group this tab budgets — drives "Add Head of Expense".
+          const tabGroup = heads.length ? taxonomy.getGroupForHead(heads[0]) : "";
+          const isTaxonomyTab = heads.length > 0;
+          return (
+            <TabsContent
+              key={t.tab_key}
+              value={t.tab_key}
+              className="m-0 flex-1 min-h-0 overflow-y-auto"
+            >
+              <div className="p-4 space-y-4">
+                {/* Consolidated rollup across location blocks (Art / Action /
+                    Songs, or any tab the user added locations to). */}
+                {locationBlocks.length > 0 && (
+                  <ConsolidatedBlock
+                    sections={locationBlocks}
+                    spentByHeadSub={spentByHeadSub}
                   />
-                ))}
-            </div>
-          </TabsContent>
-        ))}
+                )}
+
+                {!readOnly && isTaxonomyTab && t.tab_key !== "summary" && (
+                  <div className="flex justify-end">
+                    <Button
+                      variant="outline" size="sm"
+                      onClick={() => setAddLocationTab(t)}
+                      title="Add a location block — a fresh copy of the head's sub-head template under a typable heading"
+                    >
+                      <MapPin size={12} /> Add location
+                    </Button>
+                  </div>
+                )}
+
+                {sorted.map((s) => {
+                  if (s.section_type === "ARTIST_BREAKDOWN") {
+                    return <ArtistBreakdownSection key={s.id} items={artistBreakdown} />;
+                  }
+                  const isSummary = s.section_type === "SUMMARY";
+                  return (
+                    <MovieBudgetSection
+                      key={s.id}
+                      section={s}
+                      readOnly={readOnly || isSummary}
+                      onSave={handleSectionSave}
+                      onColumnConfigChange={handleColumnConfigChange}
+                      onDuplicateRow={handleDuplicateRow}
+                      onDeleteRow={handleDeleteRow}
+                      pushUndo={undo.push}
+                      estimateByHead={estimateByHead}
+                      spentByHead={spentByHead}
+                      spentByHeadSub={spentByHeadSub}
+                      taxonomy={isTaxonomyTab ? taxonomy : undefined}
+                      groupName={isTaxonomyTab ? tabGroup : null}
+                      onRenameSection={handleRenameSection}
+                      onDeleteSection={setPendingDeleteBlock}
+                    />
+                  );
+                })}
+              </div>
+            </TabsContent>
+          );
+        })}
       </Tabs>
 
       <NewTabDialog
@@ -661,33 +699,39 @@ export function MovieBudgetWorkbookPage() {
         onSave={handleSectionsManaged}
       />
 
-      <SaveTemplateDialog
-        open={saveTemplateOpen}
-        onClose={() => { setSaveTemplateOpen(false); setSaveTemplateSection(null); }}
-        sectionLabel={saveTemplateSection?.label}
-        onSave={handleSaveTemplate}
+      <AddLocationBlockDialog
+        open={!!addLocationTab}
+        onClose={() => setAddLocationTab(null)}
+        heads={addLocationTab ? tabHeads(addLocationTab) : []}
+        onCreate={handleAddLocationBlock}
       />
 
-      <ApplyTemplateDialog
-        open={applyTemplateOpen}
-        onClose={() => setApplyTemplateOpen(false)}
-        onApply={handleApplyTemplate}
+      <ManageTaxonomyDialog
+        open={showManageTaxonomy}
+        onClose={() => setShowManageTaxonomy(false)}
+        projectId={projectId}
+        onChanged={load}
       />
 
-      <ImportPreviewDialog
-        open={!!importDiff}
-        onClose={() => { setImportDiff(null); setImportingSectionId(null); setImportFile(null); }}
-        diff={importDiff}
-        onConfirm={confirmImport}
-      />
-
-      <input
-        ref={importFileRef}
-        type="file"
-        accept=".xlsx"
-        className="hidden"
-        onChange={onImportFile}
-      />
+      <AlertDialog open={!!pendingDeleteBlock} onOpenChange={() => setPendingDeleteBlock(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete location block '{pendingDeleteBlock?.display_name}'?</AlertDialogTitle>
+            <AlertDialogDescription>
+              All budget rows in this location block will be permanently removed.
+              Spent amounts are unaffected (they come from PAID PRs). This cannot
+              be undone.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={handleDeleteBlock}
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90">
+              Delete
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <AlertDialog open={!!pendingDeleteTab} onOpenChange={() => setPendingDeleteTab(null)}>
         <AlertDialogContent>

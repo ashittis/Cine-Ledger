@@ -17,6 +17,8 @@ class MovieBudgetRowOut(BaseModel):
     group_id: str | None = None
 
     acct_number: str | None = None
+    head_of_expense: str | None = None
+    sub_head_of_expense: str | None = None
     description: str | None = None
     unit: str | None = None
     no_of_units: Decimal | None = None
@@ -43,6 +45,8 @@ class MovieBudgetRowUpsert(BaseModel):
     group_id: str | None = None
 
     acct_number: str | None = None
+    head_of_expense: str | None = None
+    sub_head_of_expense: str | None = None
     description: str | None = None
     unit: str | None = None
     no_of_units: Decimal | None = None
@@ -70,12 +74,13 @@ class MovieBudgetSectionOut(BaseModel):
     tab_key: str
     section_type: MovieBudgetSectionType
     display_name: str
+    tab_label: str | None = None
+    taxonomy_head: str | None = None
     tab_order: int
     section_order: int
     column_config: list[dict[str, Any]] = Field(default_factory=list)
     # Phase 2 additions
     is_hidden: bool = False
-    summary_row_id: str | None = None
 
     rows: list[MovieBudgetRowOut] = Field(default_factory=list)
 
@@ -83,15 +88,34 @@ class MovieBudgetSectionOut(BaseModel):
 class MovieBudgetTabOut(BaseModel):
     """A single visual tab — groups multiple sections under one tab_key."""
     tab_key: str
-    display_name: str          # taken from the first section in the tab
+    display_name: str          # first section's tab_label (fallback: display_name)
     tab_order: int
     sections: list[MovieBudgetSectionOut]
 
 
+class ArtistBreakdownItem(BaseModel):
+    """One registered artist (budget line under head Main Talent)."""
+    budget_line_id: str
+    artist_name: str
+    sub_head_of_expense: str | None = None
+    budgeted_amount: Decimal = Decimal(0)
+    spent: Decimal = Decimal(0)
+    remaining: Decimal = Decimal(0)
+
+
 class MovieBudgetWorkbookOut(BaseModel):
-    """The whole workbook for a project: tabs in display order."""
+    """The whole workbook for a project: tabs in display order, plus the live
+    actuals maps the frontend uses to render SPENT / REMAINING / Summary
+    TOTAL cells (never stored on rows)."""
     project_id: str
     tabs: list[MovieBudgetTabOut]
+    # Σ DATA-row amount per head across DETAIL + LOCATION_BLOCK sections.
+    estimate_by_head: dict[str, Decimal] = Field(default_factory=dict)
+    # Σ PAID-PR entry spend per head / per (head, sub).
+    spent_by_head: dict[str, Decimal] = Field(default_factory=dict)
+    spent_by_head_sub: dict[str, dict[str, Decimal]] = Field(default_factory=dict)
+    # Registered artists under head Main Talent (ATL tab block 2).
+    artist_breakdown: list[ArtistBreakdownItem] = Field(default_factory=list)
 
 
 # ── Phase 2: section / row CRUD payloads ─────────────────────────────────
@@ -100,13 +124,17 @@ class SectionCreate(BaseModel):
     display_name: str
     tab_key: str | None = None    # auto-generated from slugified name if omitted
     start_from: str = "blank"     # "blank" or "copy:<sectionId>"
+    # v2: kind="location_block" creates a LOCATION_BLOCK section inside an
+    # existing tab (tab_key required), templated from taxonomy_head's sub-heads.
+    kind: str = "custom"          # "custom" | "location_block"
+    taxonomy_head: str | None = None
 
 
 class SectionUpdate(BaseModel):
     display_name: str | None = None
+    tab_label: str | None = None
     is_hidden: bool | None = None
     column_config: list[dict[str, Any]] | None = None
-    summary_row_id: str | None = None
     tab_key: str | None = None
     tab_order: int | None = None
     section_order: int | None = None

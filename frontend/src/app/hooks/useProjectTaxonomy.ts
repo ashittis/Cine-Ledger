@@ -3,6 +3,9 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, bustCachePath } from "@/app/lib/api";
 import {
+  GROUPS as STATIC_GROUPS,
+  GROUP_TO_HEADS as STATIC_GROUP_TO_HEADS,
+  HEAD_TO_GROUP as STATIC_HEAD_TO_GROUP,
   HEADS as STATIC_HEADS,
   SUBHEADS as STATIC_SUBHEADS,
   HEAD_TO_PHASE,
@@ -14,22 +17,25 @@ interface CustomTaxonomy {
   heads: string[];
   subheads: Record<string, string[]>;
   head_phases: Record<string, Phase>;
+  head_groups: Record<string, string>;
 }
 
-interface UseProjectTaxonomy {
+export interface UseProjectTaxonomy {
+  groups: string[];
   heads: string[];
+  /** All heads belonging to the given group (static + custom). */
+  getHeadsForGroup: (group: string) => string[];
+  /** The group a given head belongs to (static or custom). */
+  getGroupForHead: (head: string) => string;
   getSubheads: (head: string) => string[];
-  /** Returns the production phase for any head (static or custom). Defaults
-   * to "Pre Production" when no mapping exists. */
+  /** Returns the production phase for any head (static or custom). */
   phaseOf: (head: string) => Phase;
-  /** Add a custom head. `phase` is required for custom heads; static heads
-   * are not addable via this hook. */
-  addHead: (name: string, phase?: Phase) => Promise<void>;
+  addHead: (name: string, phase?: Phase, group?: string) => Promise<void>;
   addSubhead: (head: string, name: string) => Promise<void>;
   loading: boolean;
 }
 
-const EMPTY: CustomTaxonomy = { heads: [], subheads: {}, head_phases: {} };
+const EMPTY: CustomTaxonomy = { heads: [], subheads: {}, head_phases: {}, head_groups: {} };
 
 function ciDedupe(existing: string[], next: string[]): string[] {
   const seen = new Set(existing.map((s) => s.toLowerCase()));
@@ -47,7 +53,7 @@ function ciDedupe(existing: string[], next: string[]): string[] {
 /**
  * Fetches the project's custom taxonomy and exposes a merged view (static + custom)
  * alongside `addHead` / `addSubhead` mutators that PUT to the backend and update
- * local state. Other users see the new entries on next refetch (cache TTL 30 s).
+ * local state.
  */
 export function useProjectTaxonomy(projectId: string | undefined): UseProjectTaxonomy {
   const [custom, setCustom] = useState<CustomTaxonomy>(EMPTY);
@@ -66,6 +72,10 @@ export function useProjectTaxonomy(projectId: string | undefined): UseProjectTax
             data?.head_phases && typeof data.head_phases === "object"
               ? (data.head_phases as Record<string, Phase>)
               : {},
+          head_groups:
+            data?.head_groups && typeof data.head_groups === "object"
+              ? (data.head_groups as Record<string, string>)
+              : {},
         });
       })
       .catch(() => setCustom(EMPTY))
@@ -75,6 +85,29 @@ export function useProjectTaxonomy(projectId: string | undefined): UseProjectTax
   const mergedHeads = useMemo(() => {
     return ciDedupe(STATIC_HEADS, custom.heads);
   }, [custom.heads]);
+
+  const mergedGroups = useMemo(() => {
+    const extraGroupValues = Object.values(custom.head_groups || {}).filter(Boolean);
+    return ciDedupe(STATIC_GROUPS, extraGroupValues);
+  }, [custom.head_groups]);
+
+  const getHeadsForGroup = useCallback(
+    (group: string): string[] => {
+      const staticHeads = STATIC_GROUP_TO_HEADS[group] ?? [];
+      const customHeads = custom.heads.filter(
+        (h) => (custom.head_groups[h] ?? "") === group,
+      );
+      return ciDedupe(staticHeads, customHeads);
+    },
+    [custom.heads, custom.head_groups],
+  );
+
+  const getGroupForHead = useCallback(
+    (head: string): string => {
+      return STATIC_HEAD_TO_GROUP[head] ?? custom.head_groups[head] ?? "";
+    },
+    [custom.head_groups],
+  );
 
   const getSubheads = useCallback(
     (head: string): string[] => {
@@ -107,13 +140,17 @@ export function useProjectTaxonomy(projectId: string | undefined): UseProjectTax
           res?.head_phases && typeof res.head_phases === "object"
             ? (res.head_phases as Record<string, Phase>)
             : {},
+        head_groups:
+          res?.head_groups && typeof res.head_groups === "object"
+            ? (res.head_groups as Record<string, string>)
+            : {},
       });
     },
     [projectId],
   );
 
   const addHead = useCallback(
-    async (name: string, phase?: Phase) => {
+    async (name: string, phase?: Phase, group?: string) => {
       const trimmed = name.trim();
       if (!trimmed) return;
       if (mergedHeads.some((h) => h.toLowerCase() === trimmed.toLowerCase())) return;
@@ -122,6 +159,7 @@ export function useProjectTaxonomy(projectId: string | undefined): UseProjectTax
         heads: [...custom.heads, trimmed],
         subheads: custom.subheads,
         head_phases: { ...custom.head_phases, [trimmed]: assignedPhase },
+        head_groups: { ...custom.head_groups, [trimmed]: group ?? "" },
       };
       setCustom(next);
       try {
@@ -148,6 +186,7 @@ export function useProjectTaxonomy(projectId: string | undefined): UseProjectTax
           [trimmedHead]: [...(custom.subheads[trimmedHead] ?? []), trimmed],
         },
         head_phases: custom.head_phases,
+        head_groups: custom.head_groups,
       };
       setCustom(next);
       try {
@@ -160,5 +199,15 @@ export function useProjectTaxonomy(projectId: string | undefined): UseProjectTax
     [custom, getSubheads, persist],
   );
 
-  return { heads: mergedHeads, getSubheads, phaseOf, addHead, addSubhead, loading };
+  return {
+    groups: mergedGroups,
+    heads: mergedHeads,
+    getHeadsForGroup,
+    getGroupForHead,
+    getSubheads,
+    phaseOf,
+    addHead,
+    addSubhead,
+    loading,
+  };
 }

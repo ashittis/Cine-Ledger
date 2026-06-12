@@ -5,6 +5,7 @@ import { useParams } from "next/navigation";
 import { api } from "@/app/lib/api";
 import { useAuth } from "@/app/context/AuthContext";
 import { useProjectTaxonomy } from "@/app/hooks/useProjectTaxonomy";
+import { getGroupForHead } from "@/app/lib/expenseTaxonomy";
 import { useConfirm } from "@/app/context/ConfirmDialog";
 import { ProjectWorkspaceHeader } from "@/app/components/shared/ProjectWorkspaceHeader";
 import { EditableSheet, type SheetColumn } from "@/app/components/shared/EditableSheet";
@@ -36,6 +37,7 @@ interface TMBApi {
 interface TMBRow {
   _key: number;
   id?: string;
+  expense_group: string;
   head_of_expense: string;
   sub_head_of_expense: string;
   description: string;
@@ -50,6 +52,7 @@ let _seq = 1;
 const fromLine = (l: TMBApi): TMBRow => ({
   _key: _seq++,
   id: l.id,
+  expense_group: getGroupForHead(l.head_of_expense),
   head_of_expense: l.head_of_expense,
   sub_head_of_expense: l.sub_head_of_expense,
   description: l.description || "",
@@ -61,7 +64,7 @@ const fromLine = (l: TMBApi): TMBRow => ({
 
 const blankRow = (): TMBRow => ({
   _key: _seq++,
-  head_of_expense: "", sub_head_of_expense: "", description: "", vendor_party: "",
+  expense_group: "", head_of_expense: "", sub_head_of_expense: "", description: "", vendor_party: "",
   budgeted_amount: null, paid: 0, balance: 0,
 });
 
@@ -73,7 +76,7 @@ const buildBody = (r: TMBRow): Record<string, unknown> => ({
   budgeted_amount: num(r.budgeted_amount),
 });
 
-const canCreate = (r: TMBRow) => !!r.head_of_expense && !!r.sub_head_of_expense;
+const canCreate = (r: TMBRow) => !!r.head_of_expense && !!r.sub_head_of_expense && !!r.expense_group;
 
 export function MovieBudgetPage() {
   const { user } = useAuth();
@@ -118,11 +121,15 @@ export function MovieBudgetPage() {
 
   const onCellChange = useCallback((rowKey: number | string, field: string, value: unknown) => {
     const key = typeof rowKey === "number" ? rowKey : Number(rowKey);
-    patchRow(key, (r) =>
-      field === "head_of_expense" && value !== r.head_of_expense
-        ? { ...r, head_of_expense: String(value ?? ""), sub_head_of_expense: "" }
-        : ({ ...r, [field]: value } as TMBRow),
-    );
+    patchRow(key, (r) => {
+      if (field === "expense_group" && value !== r.expense_group) {
+        return { ...r, expense_group: String(value ?? ""), head_of_expense: "", sub_head_of_expense: "" };
+      }
+      if (field === "head_of_expense" && value !== r.head_of_expense) {
+        return { ...r, head_of_expense: String(value ?? ""), sub_head_of_expense: "", expense_group: getGroupForHead(String(value ?? "")) };
+      }
+      return { ...r, [field]: value } as TMBRow;
+    });
     dirty.current.add(key);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -178,15 +185,24 @@ export function MovieBudgetPage() {
 
   // Full column set (View tab) — includes computed Paid / Balance + delete.
   const columns = useMemo<SheetColumn<TMBRow>[]>(() => ([
-    { key: "head_of_expense", header: "Head of Expense", type: "select", width: 200,
-      placeholder: "Select head…", options: () => taxonomy.heads,
+    { key: "expense_group", header: "Group", type: "select", width: 220,
+      placeholder: "Select group…", options: () => taxonomy.groups,
       renderEdit: (row, value, onChange) => (
         <TaxonomyDropdown bare value={typeof value === "string" ? value : ""}
-          options={taxonomy.heads} onChange={(next) => onChange(next)}
-          onAdd={async (name, phase) => { await taxonomy.addHead(name, phase); }}
-          placeholder="Select head…" addLabel="head of expense" requirePhaseOnAdd />
+          options={taxonomy.groups} onChange={(next) => onChange(next)}
+          placeholder="Select group…" />
       ) },
-    { key: "sub_head_of_expense", header: "Sub Head of Expense", type: "select", width: 200,
+    { key: "head_of_expense", header: "Head of Expense", type: "select", width: 220,
+      placeholder: "Select head…", options: (r) => r.expense_group ? taxonomy.getHeadsForGroup(r.expense_group) : taxonomy.heads,
+      renderEdit: (row, value, onChange) => (
+        <TaxonomyDropdown bare value={typeof value === "string" ? value : ""}
+          options={row.expense_group ? taxonomy.getHeadsForGroup(row.expense_group) : taxonomy.heads}
+          onChange={(next) => onChange(next)}
+          onAdd={async (name, phase) => { await taxonomy.addHead(name, phase, row.expense_group || undefined); }}
+          placeholder={row.expense_group ? "Select head…" : "Pick group first"} addLabel="head of expense"
+          requirePhaseOnAdd disabled={false} />
+      ) },
+    { key: "sub_head_of_expense", header: "Sub Head of Expense", type: "select", width: 220,
       placeholder: "Select sub-head…", options: (r) => taxonomy.getSubheads(r.head_of_expense),
       renderEdit: (row, value, onChange) => (
         <TaxonomyDropdown bare value={typeof value === "string" ? value : ""}
@@ -261,7 +277,7 @@ export function MovieBudgetPage() {
               rowKey={(r) => r._key}
               onCellChange={onCellChange}
               readOnly={!canEdit}
-              storageKey="total-movie-budget-enter-v1"
+              storageKey="total-movie-budget-enter-v2"
             />
           </div>
         </TabsContent>
@@ -286,7 +302,7 @@ export function MovieBudgetPage() {
               rowKey={(r) => r._key}
               onCellChange={onCellChange}
               readOnly={!canEdit}
-              storageKey="total-movie-budget-view-v1"
+              storageKey="total-movie-budget-view-v2"
             />
           )}
         </TabsContent>

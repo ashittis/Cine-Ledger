@@ -8,6 +8,7 @@ import { ProjectWorkspaceHeader } from "@/app/components/shared/ProjectWorkspace
 import { Hourglass } from "lucide-react";
 import { toast } from "sonner";
 import { formatINR, formatPrNumber } from "@/app/lib/formatters";
+import { roleHomeFor } from "@/app/lib/constants";
 import { useProjectStream } from "@/app/hooks/useProjectStream";
 
 /** Pending PR — flat list of every stamped PR entry that still has a non-zero
@@ -35,7 +36,7 @@ interface PendingEntryRow {
 export function PendingPRPage() {
   const { user } = useAuth();
   const { projectId } = useParams() as { projectId: string };
-  const backHref = user?.role === "accounts_team" ? "/accounts-team" : "/accountant";
+  const backHref = roleHomeFor(user?.role);
   const [rows, setRows] = useState<PendingEntryRow[]>([]);
   const [loading, setLoading] = useState(false);
 

@@ -12,6 +12,7 @@ import {
 import { toast } from "sonner";
 import { NewScheduleDialog } from "@/app/components/shared/daily-budget/NewScheduleDialog";
 import { SCHEDULE_EDIT_ROLES } from "@/app/lib/roles";
+import { roleHomeFor, roleSegFor } from "@/app/lib/constants";
 import { useProjectStream } from "@/app/hooks/useProjectStream";
 
 interface ScheduleCard {
@@ -48,8 +49,8 @@ export function DailyBudgetPage() {
   const { user } = useAuth();
   const router = useRouter();
   const { projectId } = useParams() as { projectId: string };
-  const backHref = user?.role === "accounts_team" ? "/accounts-team" : "/accountant";
-  const roleSeg = user?.role === "accounts_team" ? "accounts-team" : "accountant";
+  const backHref = roleHomeFor(user?.role);
+  const roleSeg = roleSegFor(user?.role);
   const canEdit = !!user && SCHEDULE_EDIT_ROLES.has(user.role);
 
   const [schedules, setSchedules] = useState<ScheduleCard[] | null>(null);
@@ -200,7 +201,7 @@ export function DailyBudgetPage() {
         open={createOpen}
         onClose={() => setCreateOpen(false)}
         projectId={projectId}
-        roleSeg={roleSeg as "accountant" | "accounts_team"}
+        roleSeg={roleSeg}
         onCreated={load}
       />
     </div>

@@ -6,7 +6,7 @@ import { api } from "@/app/lib/api";
 import { useAuth } from "@/app/context/AuthContext";
 import { formatINRZero } from "@/app/lib/formatters";
 import { DEPARTMENTS, PAYMENT_MODES, CGST_SGST_RATES, IGST_RATES, TDS_RATES } from "@/app/lib/constants";
-import { type BudgetLine } from "@/app/lib/expenseTaxonomy";
+import { type BudgetLine, getGroupForHead } from "@/app/lib/expenseTaxonomy";
 import { TaxonomyDropdown } from "@/app/components/shared/TaxonomyDropdown";
 import { useProjectTaxonomy } from "@/app/hooks/useProjectTaxonomy";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/app/components/ui/dialog";
@@ -120,6 +120,7 @@ export function AddEntryDrawer({ open, onClose, projectId, editEntry, onSaved, s
   const head = watch("head_of_expense");
   const subHead = watch("sub_head_of_expense");
   const budgetLineId = watch("budget_line_id");
+  const [selectedGroup, setSelectedGroup] = useState("");
 
   const totalBill = parseFloat(watch("total_bill_amount") || "0") || 0;
   const advancePaid = parseFloat(watch("advance_paid") || "0") || 0;
@@ -211,6 +212,7 @@ export function AddEntryDrawer({ open, onClose, projectId, editEntry, onSaved, s
     setFlagNote("");
     if (!editEntry) {
       reset(defaultValues);
+      setSelectedGroup("");
       return;
     }
     (async () => {
@@ -241,6 +243,7 @@ export function AddEntryDrawer({ open, onClose, projectId, editEntry, onSaved, s
           is_advance_breakdown: Boolean(e.is_advance_breakdown),
           advance_pr_id: String(e.advance_pr_id ?? ""),
         });
+        setSelectedGroup(getGroupForHead(String(e.head_of_expense ?? "")));
         if (typeof e.flag_note === "string") setFlagNote(e.flag_note);
         const docs: Partial<Record<DocType, ExistingDoc>> = {};
         for (const d of e.documents ?? []) {
@@ -444,19 +447,36 @@ export function AddEntryDrawer({ open, onClose, projectId, editEntry, onSaved, s
             <h3 className="text-sm font-semibold text-gray-400 uppercase tracking-wide">Classification</h3>
             <div className="grid grid-cols-3 gap-4">
               <div className="space-y-1.5">
+                <Label className="text-sm">Group *</Label>
+                <TaxonomyDropdown
+                  value={selectedGroup}
+                  options={taxonomy.groups}
+                  onChange={(v) => {
+                    setSelectedGroup(v);
+                    setValue("head_of_expense", "");
+                    setValue("sub_head_of_expense", "");
+                    setValue("particular_name", "");
+                    setValue("budget_line_id", "");
+                  }}
+                  placeholder="Select group…"
+                  className="h-10 text-[13px]"
+                />
+              </div>
+              <div className="space-y-1.5">
                 <Label className="text-sm">Head of Expense *</Label>
                 <TaxonomyDropdown
                   value={head || ""}
-                  options={taxonomy.heads}
+                  options={selectedGroup ? taxonomy.getHeadsForGroup(selectedGroup) : taxonomy.heads}
                   onChange={(v) => {
                     setValue("head_of_expense", v);
                     setValue("sub_head_of_expense", "");
                     setValue("particular_name", "");
                     setValue("budget_line_id", "");
+                    setSelectedGroup(taxonomy.getGroupForHead(v));
                   }}
-                  onAdd={async (name, phase) => { await taxonomy.addHead(name, phase); }}
+                  onAdd={async (name, phase) => { await taxonomy.addHead(name, phase, selectedGroup || undefined); }}
                   requirePhaseOnAdd
-                  placeholder="Select…"
+                  placeholder={selectedGroup ? "Select…" : "Pick a group first"}
                   addLabel="head of expense"
                   className="h-10 text-[13px]"
                 />

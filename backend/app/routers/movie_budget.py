@@ -1,5 +1,5 @@
 """HTTP routes for the Movie Budget workbook (Estimated Cost document)."""
-from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, File
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
@@ -20,17 +20,20 @@ from app.schemas.movie_budget import (
 )
 from app.services.movie_budget_service import (
     ensure_workbook_seeded, bulk_save_section,
-    create_custom_section, assert_section_deletable, assert_row_deletable,
+    create_custom_section, create_location_block, ensure_summary_rows,
+    assert_section_deletable, assert_row_deletable,
     soft_delete_row, duplicate_row, reorder_rows, reorder_sections,
+)
+from app.services.movie_budget_spend import (
+    spent_maps, estimate_by_head, artist_breakdown,
 )
 
 
 router = APIRouter(tags=["movie-budget"])
 
-# Roles allowed to edit Movie Budget rows. Distinct from BUDGET_ROLES in
-# budget.py — Movie Budget is the producer's pre-shoot estimation, so
-# Accountant is read-only; Producer + Cashier + Admin can edit.
-_EDIT_ROLES = (Role.ACCOUNTANT, Role.PRODUCER, Role.ADMIN)
+# Roles allowed to edit Movie Budget rows: the accounts side owns this
+# document; everyone else (producer, CEO, finance controller, …) is view-only.
+_EDIT_ROLES = (Role.ACCOUNTANT, Role.ACCOUNTS_TEAM, Role.ADMIN)
 
 
 # ── Helpers ──────────────────────────────────────────────────────────────
@@ -74,7 +77,7 @@ def _group_into_tabs(
         if s.tab_key not in tabs:
             tabs[s.tab_key] = MovieBudgetTabOut(
                 tab_key=s.tab_key,
-                display_name=s.display_name,
+                display_name=s.tab_label or s.display_name,
                 tab_order=s.tab_order,
                 sections=[],
             )
@@ -117,16 +120,26 @@ async def get_workbook(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_roles(*Role)),
 ):
-    """Return the full workbook grouped by tab. Seeds defaults on first access.
-    Hidden sections are excluded by default; pass `include_hidden=true` to
-    include them (used by the Manage Sections panel)."""
+    """Return the full workbook grouped by tab. Seeds defaults on first access
+    (wiping + reseeding outdated structures), reconciles Summary rows against
+    the project's merged taxonomy, and returns the live actuals maps the
+    frontend uses to render SPENT / REMAINING / Summary totals."""
     await assert_project_access(db, current_user, project_id)
+    custom = (await db.execute(
+        select(Project.custom_taxonomy).where(Project.id == project_id)
+    )).scalar_one_or_none() or {}
     await ensure_workbook_seeded(db, project_id)
+    await ensure_summary_rows(db, project_id, custom)
     await db.commit()
     sections = await _load_workbook(db, project_id)
+    by_head, by_head_sub = await spent_maps(db, project_id)
     return MovieBudgetWorkbookOut(
         project_id=project_id,
         tabs=_group_into_tabs(sections, include_hidden=include_hidden),
+        estimate_by_head=await estimate_by_head(db, project_id),
+        spent_by_head=by_head,
+        spent_by_head_sub=by_head_sub,
+        artist_breakdown=await artist_breakdown(db, project_id),
     )
 
 
@@ -191,13 +204,35 @@ async def create_section(
     await assert_project_access(db, current_user, project_id)
     if not body.display_name.strip():
         raise HTTPException(status_code=400, detail="display_name required")
-    section = await create_custom_section(
-        db, project_id, body.display_name.strip(), body.tab_key, body.start_from,
-    )
-    db.add(AuditLog(
-        entry_id=None, user_id=current_user.id,
-        action=f"Movie budget: created custom section '{section.display_name}'",
-    ))
+
+    if body.kind == "location_block":
+        if not body.tab_key or not body.taxonomy_head:
+            raise HTTPException(
+                status_code=400,
+                detail="tab_key and taxonomy_head are required for a location block",
+            )
+        custom = (await db.execute(
+            select(Project.custom_taxonomy).where(Project.id == project_id)
+        )).scalar_one_or_none() or {}
+        section = await create_location_block(
+            db, project_id, body.tab_key, body.taxonomy_head,
+            body.display_name.strip(), custom,
+        )
+        db.add(AuditLog(
+            entry_id=None, user_id=current_user.id,
+            action=(
+                f"Movie budget: added location block '{section.display_name}' "
+                f"({body.taxonomy_head}) to tab '{body.tab_key}'"
+            ),
+        ))
+    else:
+        section = await create_custom_section(
+            db, project_id, body.display_name.strip(), body.tab_key, body.start_from,
+        )
+        db.add(AuditLog(
+            entry_id=None, user_id=current_user.id,
+            action=f"Movie budget: created custom section '{section.display_name}'",
+        ))
     await db.commit()
     section = await _load_section_or_404(db, project_id, section.id)
     return _to_section_out(section)
@@ -347,6 +382,54 @@ async def duplicate_row_endpoint(
 
 # ── Phase 3: Excel export ────────────────────────────────────────────────
 
+def _apply_computed_cells(
+    workbook: MovieBudgetWorkbookOut,
+    est_by_head: dict,
+    spent_by_head: dict,
+    spent_by_head_sub: dict,
+) -> None:
+    """Pre-fill the v2 computed cells (Summary total/spent/remaining, detail
+    spent/remaining, TOTAL-row amount) into each Pydantic row's custom_fields
+    so the xlsx builder writes real numbers. Mutates only the response models,
+    never ORM rows."""
+    from decimal import Decimal
+    from app.models.movie_budget import MovieBudgetSectionType as ST, MovieBudgetRowType as RT
+    z = Decimal(0)
+
+    for tab in workbook.tabs:
+        for sec in tab.sections:
+            if sec.section_type == ST.SUMMARY:
+                grp_t = grp_s = grand_t = grand_s = z
+                for row in sec.rows:
+                    if row.row_type == RT.HEADER:
+                        grp_t = grp_s = z
+                    elif row.row_type == RT.DATA and row.head_of_expense:
+                        t = Decimal(est_by_head.get(row.head_of_expense, 0) or 0)
+                        s = Decimal(spent_by_head.get(row.head_of_expense, 0) or 0)
+                        row.custom_fields.update(total=float(t), spent=float(s), remaining=float(t - s))
+                        grp_t += t; grp_s += s; grand_t += t; grand_s += s
+                    elif row.row_type == RT.TOTAL:
+                        scope = (row.custom_fields or {}).get("summary_scope")
+                        t, s = (grand_t, grand_s) if scope == "grand" else (grp_t, grp_s)
+                        row.custom_fields.update(total=float(t), spent=float(s), remaining=float(t - s))
+            elif sec.section_type in (ST.DETAIL, ST.LOCATION_BLOCK):
+                for row in sec.rows:
+                    if row.row_type == RT.DATA and row.head_of_expense:
+                        s = Decimal(
+                            (spent_by_head_sub.get(row.head_of_expense, {}) or {})
+                            .get(row.sub_head_of_expense or "", 0) or 0
+                        )
+                        amt = Decimal(row.amount or 0)
+                        row.custom_fields.update(spent=float(s), remaining=float(amt - s))
+                    elif row.row_type == RT.TOTAL:
+                        if row.group_wise_total is not None:
+                            row.custom_fields.update(amount=float(row.group_wise_total))
+                        if row.head_of_expense:
+                            s = Decimal(spent_by_head.get(row.head_of_expense, 0) or 0)
+                            t = Decimal(row.group_wise_total or 0)
+                            row.custom_fields.update(spent=float(s), remaining=float(t - s))
+
+
 @router.get("/projects/{project_id}/movie-budget.xlsx")
 async def export_movie_budget_xlsx(
     project_id: str,
@@ -362,9 +445,14 @@ async def export_movie_budget_xlsx(
         raise HTTPException(status_code=404, detail="Project not found")
 
     await ensure_workbook_seeded(db, project_id)
+    await db.commit()
     sections = await _load_workbook(db, project_id)
     workbook = MovieBudgetWorkbookOut(
         project_id=project_id, tabs=_group_into_tabs(sections),
+    )
+    by_head, by_head_sub = await spent_maps(db, project_id)
+    _apply_computed_cells(
+        workbook, await estimate_by_head(db, project_id), by_head, by_head_sub,
     )
 
     from app.services.excel_service import build_movie_budget_workbook_xlsx
@@ -379,90 +467,6 @@ async def export_movie_budget_xlsx(
     )
 
 
-# ── Phase 3: Excel import (preview + commit) ─────────────────────────────
-
-@router.post(
-    "/projects/{project_id}/movie-budget/sections/{section_id}/import",
-)
-async def import_movie_budget_section_xlsx(
-    project_id: str,
-    section_id: str,
-    file: UploadFile = File(...),
-    preview: bool = Query(False),
-    commit: bool = Query(False),
-    db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(require_roles(*_EDIT_ROLES)),
-):
-    """Parse an .xlsx and either return a preview diff (`preview=true`) or
-    apply it (`commit=true`). Exactly one must be set."""
-    if preview == commit:
-        raise HTTPException(status_code=400, detail="Pass either ?preview=true or ?commit=true (not both).")
-
-    await assert_project_access(db, current_user, project_id)
-    section = await _load_section_or_404(db, project_id, section_id)
-
-    file_bytes = await file.read()
-    from app.services.excel_service import parse_movie_budget_section_xlsx
-    diff = parse_movie_budget_section_xlsx(file_bytes, section)
-
-    if preview:
-        return diff
-
-    # commit=true → apply via the same upsert path as bulk_save_section so
-    # amounts + group totals + cross-tab Summary sync all recompute.
-    payload_rows: list[dict] = []
-    by_id = {r.id: r for r in section.rows if r.deleted_at is None}
-    # Updates carry their existing id.
-    for u in diff.get("updated", []):
-        existing = by_id.get(u["id"])
-        if not existing:
-            continue
-        payload_rows.append({
-            "id": existing.id,
-            "row_order": existing.row_order,
-            "row_type": existing.row_type.value,
-            "group_id": existing.group_id,
-            "acct_number": existing.acct_number,
-            "description": u.get("description") if u.get("description") is not None else existing.description,
-            "unit": u.get("unit") if u.get("unit") is not None else existing.unit,
-            "no_of_units": u.get("no_of_units"),
-            "qty_per_units": u.get("qty_per_units"),
-            "rate": u.get("rate") if u.get("rate") is not None else float(existing.rate) if existing.rate is not None else None,
-            "remarks": u.get("remarks") if u.get("remarks") is not None else existing.remarks,
-            "is_locked": existing.is_locked,
-            "color_class": existing.color_class,
-        })
-    # Inserts get fresh ids and append at the end.
-    next_order = max((r.row_order for r in by_id.values()), default=-1) + 1
-    for ins in diff.get("inserted", []):
-        payload_rows.append({
-            "id": None,
-            "row_order": next_order,
-            "row_type": "DATA",
-            "group_id": ins.get("group_id"),
-            "acct_number": ins.get("acct_number"),
-            "description": ins.get("description"),
-            "unit": ins.get("unit"),
-            "no_of_units": ins.get("no_of_units"),
-            "qty_per_units": ins.get("qty_per_units"),
-            "rate": ins.get("rate"),
-            "remarks": ins.get("remarks"),
-            "is_locked": False,
-            "color_class": None,
-        })
-        next_order += 1
-
-    from app.services.movie_budget_service import bulk_save_section
-    counts = await bulk_save_section(db, section, payload_rows)
-    db.add(AuditLog(
-        entry_id=None, user_id=current_user.id,
-        action=(
-            f"Movie budget section [{section.display_name}] imported from Excel: "
-            f"{counts['added']} added, {counts['updated']} modified, "
-            f"{len(diff.get('skipped', []))} skipped"
-        ),
-    ))
-    await db.commit()
-
-    section = await _load_section_or_404(db, project_id, section_id)
-    return _to_section_out(section)
+# Excel import was removed in v2: imported rows carry no head / sub-head
+# linkage, so they would silently not roll into Summary or SPENT. If it ever
+# returns, the importer must map rows back onto the taxonomy first.

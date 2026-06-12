@@ -18,8 +18,9 @@ interface Props {
   open: boolean;
   onClose: () => void;
   projectId: string;
-  /** "accountant" or "accounts-team" — used to build the per-role route prefix. */
-  roleSeg: "accountant" | "accounts_team";
+  /** The role's URL segment (e.g. "accountant", "accounts-team") — used to
+   *  build the per-role route prefix. Use roleSegFor(user.role). */
+  roleSeg: string;
   /** Optional: called after creation (e.g. so a list page can refresh). */
   onCreated?: () => void;
 }

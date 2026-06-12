@@ -580,32 +580,6 @@ export function DailySheetsTab({ days, projectId, scheduleId, onDayAdded, onDirt
           r.is_not_applicable ? "text-muted-foreground line-through" :
                                     "",
       },
-      // Inline linkage indicator: a small chip whose presence signals the row
-      // is wired into an estimated row (and so its total bubbles into GIVEN).
-      {
-        key: "_link", header: "Linked", type: "action", width: 64,
-        render: (r) => {
-          if (r.row_type !== "DATA") return null;
-          if (!r.estimated_row_id) {
-            return (
-              <span
-                className="text-[10px] text-muted-foreground/60 italic"
-                title="Not linked to an estimated row — contributes 0 to GIVEN"
-              >
-                —
-              </span>
-            );
-          }
-          return (
-            <span
-              className="inline-flex items-center gap-0.5 text-[10px] text-emerald-700"
-              title="Linked to an estimated row — total feeds GIVEN"
-            >
-              <Link2 size={10} /> est
-            </span>
-          );
-        },
-      },
       {
         key: "nos", header: "No's", type: "number", width: 70,
         locked: (r) => cellsLocked || r.row_type !== "DATA" || r.is_not_applicable,

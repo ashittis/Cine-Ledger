@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useCallback } from "react";
 import { useForm } from "react-hook-form";
 import { api } from "@/app/lib/api";
 import {
@@ -59,6 +59,7 @@ export function CashLedgerSpendDialog({ open, onClose, projectId, onSaved }: Pro
   const [loading, setLoading] = useState(false);
   const [voucherFile, setVoucherFile] = useState<File | null>(null);
   const [billProof, setBillProof] = useState<File | null>(null);
+  const [selectedGroup, setSelectedGroup] = useState("");
   const { register, handleSubmit, watch, setValue, reset } = useForm<FormData>({
     defaultValues: BLANK,
   });
@@ -66,12 +67,17 @@ export function CashLedgerSpendDialog({ open, onClose, projectId, onSaved }: Pro
   const head = watch("head_of_expense");
 
   useEffect(() => {
-    if (open) { reset(BLANK); setVoucherFile(null); setBillProof(null); }
+    if (open) { reset(BLANK); setVoucherFile(null); setBillProof(null); setSelectedGroup(""); }
   }, [open, reset]);
 
   const subHeadOptions = useMemo(
     () => (head ? taxonomy.getSubheads(head) : []),
     [head, taxonomy],
+  );
+
+  const headOptions = useMemo(
+    () => selectedGroup ? taxonomy.getHeadsForGroup(selectedGroup) : taxonomy.heads,
+    [selectedGroup, taxonomy],
   );
 
   const onSubmit = async (data: FormData) => {
@@ -190,14 +196,31 @@ export function CashLedgerSpendDialog({ open, onClose, projectId, onSaved }: Pro
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-3 gap-3">
+            <div>
+              <Label className="text-[11px]">Group</Label>
+              <TaxonomyDropdown
+                value={selectedGroup}
+                onChange={(v) => {
+                  setSelectedGroup(v);
+                  setValue("head_of_expense", "");
+                  setValue("sub_head_of_expense", "");
+                }}
+                options={taxonomy.groups}
+                placeholder="Select group…"
+              />
+            </div>
             <div>
               <Label className="text-[11px]">Head of department</Label>
               <TaxonomyDropdown
                 value={head}
-                onChange={(v) => { setValue("head_of_expense", v); setValue("sub_head_of_expense", ""); }}
-                options={taxonomy.heads}
-                placeholder="Select head…"
+                onChange={(v) => {
+                  setValue("head_of_expense", v);
+                  setValue("sub_head_of_expense", "");
+                  setSelectedGroup(taxonomy.getGroupForHead(v));
+                }}
+                options={headOptions}
+                placeholder={selectedGroup ? "Select head…" : "Pick group first"}
               />
             </div>
             <div>

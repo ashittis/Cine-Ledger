@@ -56,15 +56,16 @@ from app.services.estimated_budget_service import (
 
 router = APIRouter(tags=["daily-budget"])
 
-# Schedule editing: Admin / Producer / Account's Team / Accountant. The
-# per-project Accountant creates/manages schedules + days (and logs spend on
-# the Daily Budget Sheet). EP remains read-only on the schedule.
-_SCHEDULE_EDIT_ROLES = (Role.ADMIN, Role.PRODUCER, Role.ACCOUNTS_TEAM, Role.ACCOUNTANT)
+# Schedule editing: Admin / Account's Team / Accountant. The per-project
+# Accountant creates/manages schedules + days (and logs spend on the Daily
+# Budget Sheet). Producer / EP / CEO / FC are read-only on the schedule —
+# producer has no daily-budget pages, so edit rights here were unreachable.
+_SCHEDULE_EDIT_ROLES = (Role.ADMIN, Role.ACCOUNTS_TEAM, Role.ACCOUNTANT)
 # Daily Budget Sheet editing: the per-project Accountant joins (they log spend).
-_SHEET_EDIT_ROLES = (Role.ADMIN, Role.PRODUCER, Role.ACCOUNTS_TEAM, Role.ACCOUNTANT)
+_SHEET_EDIT_ROLES = (Role.ADMIN, Role.ACCOUNTS_TEAM, Role.ACCOUNTANT)
 # Estimated Budget editing: the per-project Accountant authors the
 # schedule-level estimate that the daily sheets draw GIVEN from.
-_ESTIMATED_EDIT_ROLES = (Role.ADMIN, Role.PRODUCER, Role.ACCOUNTS_TEAM, Role.ACCOUNTANT)
+_ESTIMATED_EDIT_ROLES = (Role.ADMIN, Role.ACCOUNTS_TEAM, Role.ACCOUNTANT)
 
 
 # ── Daily Sheet helpers (Phase B) ────────────────────────────────────────
@@ -867,7 +868,7 @@ async def correct_daily_row(
     row_id: str,
     body: _CorrectionRequest,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(require_roles(Role.ACCOUNTS_TEAM, Role.ADMIN, Role.PRODUCER)),
+    current_user: User = Depends(require_roles(Role.ACCOUNTS_TEAM, Role.ADMIN, Role.ACCOUNTANT)),
     x_client_id: str | None = Header(default=None, alias="X-Client-Id"),
 ):
     """Apply an accountant correction to a single daily row.

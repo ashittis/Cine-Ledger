@@ -2,7 +2,7 @@
 Excel workbook structure (14 sheets condensed into tabs).
 
 This seeds the *shape* of a typical Telugu/regional feature-film budget:
-ATL talent → Pre-Production → Shooting (per-location) → Art / Action / Songs
+Artiste talent → Pre-Production → Shooting (per-location) → Art / Action / Songs
 (per-location) → Post-Production. Rates are intentionally zero so the
 producer fills in their movie's actual numbers.
 
@@ -281,7 +281,7 @@ SONGS_HEADS: list[Head] = [
 # ── Non-shooting tabs ────────────────────────────────────────────────────────
 
 ATL_HEADS: list[Head] = [
-    {"name": "Key Talent", "phase": "Pre Production", "sub_heads": [
+    {"name": "Main Talent", "phase": "Pre Production", "sub_heads": [
         {"name": "Director & Lead Cast", "particulars": [
             {"name": "Director", "unit": "Package", "no_of_units": 1, "qty_per_units": 1, "rate": 0},
             {"name": "Male Lead Artist", "unit": "Package", "no_of_units": 1, "qty_per_units": 1, "rate": 0},
@@ -445,7 +445,7 @@ SVC_STANDARD_TEMPLATE: dict = {
     "name": "SVC Standard",
     "description": (
         "Sri Venkateshwara Creations standard feature-film budget — "
-        "ATL talent, pre-production, multi-location shooting, art / action / "
+        "Artiste talent, pre-production, multi-location shooting, art / action / "
         "songs / costumes, post-production. Every line is editable; "
         "delete what your movie doesn't need."
     ),
@@ -453,7 +453,7 @@ SVC_STANDARD_TEMPLATE: dict = {
     "is_default": True,
     "structure": {
         "tabs": [
-            {"name": "ATL", "by_location": False, "heads": ATL_HEADS},
+            {"name": "Artiste", "by_location": False, "heads": ATL_HEADS},
             {"name": "Pre-Production", "by_location": False, "heads": PREPROD_HEADS},
             {"name": "Shooting", "by_location": True, "heads": SHOOTING_HEADS},
             {"name": "Art", "by_location": True, "heads": ART_HEADS},

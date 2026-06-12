@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { api } from "@/app/lib/api";
 import { todayISO, formatPrNumber } from "@/app/lib/formatters";
-import { roleSegFor } from "@/app/lib/constants";
+import { roleHomeFor, roleSegFor } from "@/app/lib/constants";
 import { useAuth } from "@/app/context/AuthContext";
 import { ProjectWorkspaceHeader } from "@/app/components/shared/ProjectWorkspaceHeader";
 import { Button } from "@/app/components/ui/button";
@@ -29,7 +29,7 @@ export function AssetsPage() {
   const { user } = useAuth();
   const { projectId } = useParams() as { projectId: string };
   const roleSeg = roleSegFor(user?.role);
-  const backHref = user?.role === "accounts_team" ? "/accounts-team" : "/accountant";
+  const backHref = roleHomeFor(user?.role);
   const [sheets, setSheets] = useState<PrSheet[]>([]);
   const [loading, setLoading] = useState(false);
 

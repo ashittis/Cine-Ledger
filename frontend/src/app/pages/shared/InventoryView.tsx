@@ -5,6 +5,7 @@ import { useParams } from "next/navigation";
 import { api } from "@/app/lib/api";
 import { useAuth } from "@/app/context/AuthContext";
 import { useProjectTaxonomy } from "@/app/hooks/useProjectTaxonomy";
+import { getGroupForHead } from "@/app/lib/expenseTaxonomy";
 import { useAutoSave } from "@/app/hooks/useAutoSave";
 import { useConfirm } from "@/app/context/ConfirmDialog";
 import { ProjectWorkspaceHeader } from "@/app/components/shared/ProjectWorkspaceHeader";
@@ -57,6 +58,7 @@ interface InvRow {
   _key: number;
   id?: string;
   code: string;
+  expense_group: string;
   head_of_expense: string;
   sub_head_of_expense: string;
   particular_name: string;     // = vendor name
@@ -100,6 +102,7 @@ const fromLine = (l: BudgetLineApi): InvRow => ({
   _key: _seq++,
   id: l.id,
   code: l.code || "",
+  expense_group: getGroupForHead(l.head_of_expense),
   head_of_expense: l.head_of_expense,
   sub_head_of_expense: l.sub_head_of_expense,
   particular_name: l.particular_name,
@@ -122,7 +125,7 @@ const fromLine = (l: BudgetLineApi): InvRow => ({
 const blankRow = (): InvRow => ({
   _key: _seq++,
   code: "",
-  head_of_expense: "", sub_head_of_expense: "", particular_name: "",
+  expense_group: "", head_of_expense: "", sub_head_of_expense: "", particular_name: "",
   budgeted_amount: null, unit: "", no_of_units: null, rate: null,
   cgst_rate: 0, sgst_rate: 0, igst_rate: 0, note: "",
   bank_account_name: "", bank_account_number: "", ifsc_code: "",
@@ -318,11 +321,11 @@ export function InventoryView() {
 
   const onCellChange = useCallback((rowKey: number | string, field: string, value: unknown) => {
     const key = typeof rowKey === "number" ? rowKey : Number(rowKey);
-    patchRow(key, (r) =>
-      field === "head_of_expense" && value !== r.head_of_expense
-        ? { ...r, head_of_expense: String(value ?? ""), sub_head_of_expense: "" }
-        : ({ ...r, [field]: value } as InvRow),
-    );
+    patchRow(key, (r) => {
+      if (field === "expense_group") return { ...r, expense_group: String(value ?? ""), head_of_expense: "", sub_head_of_expense: "" };
+      if (field === "head_of_expense" && value !== r.head_of_expense) return { ...r, head_of_expense: String(value ?? ""), sub_head_of_expense: "", expense_group: getGroupForHead(String(value ?? "")) };
+      return { ...r, [field]: value } as InvRow;
+    });
     // Local edit only — mark the row dirty; it persists when the user clicks "Save all".
     dirty.current.add(key);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -472,9 +475,14 @@ export function InventoryView() {
   const columns = useMemo<SheetColumn<InvRow>[]>(() => ([
     { key: "code", header: "Code", type: "text", width: 100, locked: () => true, cellClass: "font-mono text-[12px] text-muted-foreground" },
     { key: "particular_name", header: "Vendor Name", type: "text", width: 200, placeholder: "Vendor name…", cellClass: "font-semibold" },
-    { key: "head_of_expense", header: "Head of Expenses", type: "select", width: 190, placeholder: "Select head…", options: () => taxonomy.heads,
+    { key: "expense_group", header: "Group", type: "select", width: 220, placeholder: "Select group…", options: () => taxonomy.groups,
+      renderEdit: (_row, value, onChange) => (
+        <TaxonomyDropdown bare value={typeof value === "string" ? value : ""} options={taxonomy.groups}
+          onChange={(next) => onChange(next)} placeholder="Select group…" />
+      ) },
+    { key: "head_of_expense", header: "Head of Expenses", type: "select", width: 190, placeholder: "Select head…", options: (r) => r.expense_group ? taxonomy.getHeadsForGroup(r.expense_group) : taxonomy.heads,
       renderEdit: (row, value, onChange) => (
-        <TaxonomyDropdown bare value={typeof value === "string" ? value : ""} options={taxonomy.heads}
+        <TaxonomyDropdown bare value={typeof value === "string" ? value : ""} options={row.expense_group ? taxonomy.getHeadsForGroup(row.expense_group) : taxonomy.heads}
           onChange={(next) => onChange(next)} onAdd={async (name, phase) => { await taxonomy.addHead(name, phase); }}
           placeholder="Select head…" addLabel="head of expense" requirePhaseOnAdd />
       ) },
@@ -580,7 +588,7 @@ export function InventoryView() {
             </Button>
           </div>
           <div className="flex-1 min-h-0">
-            <EditableSheet<InvRow> columns={registerColumns} rows={draftRows} rowKey={(r) => r._key} onCellChange={onCellChange} readOnly={!canEdit} storageKey="inventory-register-v5" />
+            <EditableSheet<InvRow> columns={registerColumns} rows={draftRows} rowKey={(r) => r._key} onCellChange={onCellChange} readOnly={!canEdit} storageKey="inventory-register-v6" />
           </div>
         </TabsContent>
 
@@ -595,7 +603,7 @@ export function InventoryView() {
               </Button>
             </div>
           ) : (
-            <EditableSheet<InvRow> columns={columns} rows={savedRows} rowKey={(r) => r._key} onCellChange={onCellChange} readOnly={!canEdit} storageKey="inventory-list-v4" />
+            <EditableSheet<InvRow> columns={columns} rows={savedRows} rowKey={(r) => r._key} onCellChange={onCellChange} readOnly={!canEdit} storageKey="inventory-list-v5" />
           )}
         </TabsContent>
 

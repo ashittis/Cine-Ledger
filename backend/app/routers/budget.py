@@ -18,7 +18,7 @@ from app.models.audit_log import AuditLog
 from app.dependencies.access import assert_project_access
 from app.services.realtime_bus import RealtimeBus
 from app.services.entry_math import entry_spend_amount_expr, entry_paid_base_amount_expr
-from app.constants.expense_taxonomy import HEADS, SUBHEADS, is_valid_head, is_valid_pair
+from app.constants.expense_taxonomy import HEADS, SUBHEADS, GROUPS, GROUP_TO_HEADS, HEAD_TO_GROUP, is_valid_head, is_valid_pair
 from app.services.taxonomy_service import merged_pair_valid
 from app.schemas.budget import (
     BudgetLineCreate, BudgetLineUpdate, BudgetLineOut, BudgetBulkCreate,
@@ -27,7 +27,9 @@ from app.schemas.budget import (
 
 router = APIRouter(tags=["budget"])
 
-_BUDGET_ROLES = (Role.ACCOUNTANT, Role.ACCOUNTS_TEAM)
+# Admin included: the frontend vendor/inventory edit sets allow admin, and
+# admin has global project access — keep the backend gate aligned.
+_BUDGET_ROLES = (Role.ACCOUNTANT, Role.ACCOUNTS_TEAM, Role.ADMIN)
 _Z = Decimal("0.00")
 
 # Reserved head name for the cashier's petty-cash pool. Entries logged by the
@@ -38,8 +40,14 @@ PETTY_CASH_FLOAT_HEAD = "Petty Cash Float"
 
 @router.get("/expense-taxonomy")
 async def get_expense_taxonomy(_: User = Depends(require_roles(*Role))):
-    """Canonical Head -> Sub-Head lists (read-only)."""
-    return {"heads": HEADS, "subheads": SUBHEADS}
+    """Canonical Group -> Head -> Sub-Head lists (read-only)."""
+    return {
+        "groups": GROUPS,
+        "group_to_heads": GROUP_TO_HEADS,
+        "head_to_group": HEAD_TO_GROUP,
+        "heads": HEADS,
+        "subheads": SUBHEADS,
+    }
 
 
 async def _paid_map(db: AsyncSession, project_id: str) -> dict[str, Decimal]:

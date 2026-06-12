@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, useCallback } from "react";
 import { api, getDocumentUrl } from "@/app/lib/api";
-import { type BudgetLine } from "@/app/lib/expenseTaxonomy";
+import { type BudgetLine, getGroupForHead } from "@/app/lib/expenseTaxonomy";
 import { TaxonomyDropdown } from "@/app/components/shared/TaxonomyDropdown";
 import { PartyNameCombobox } from "@/app/components/shared/PartyNameCombobox";
 import { useProjectTaxonomy } from "@/app/hooks/useProjectTaxonomy";
@@ -31,6 +31,7 @@ interface Row {
   // Per-row date. Defaults to the top date-picker's `selectedDate` at row
   // creation (see `blankRow(defaultDate)`); persisted as `entry.entry_date`.
   entry_date: string;
+  expense_group: string;
   head_of_expense: string;
   sub_head_of_expense: string;
   particular_name: string;
@@ -73,7 +74,7 @@ const blankRow = (defaultDate: string = ""): Row => ({
   _key: _seq++,
   _dirty: false,
   entry_date: defaultDate,
-  head_of_expense: "", sub_head_of_expense: "", particular_name: "", budget_line_id: "",
+  expense_group: "", head_of_expense: "", sub_head_of_expense: "", particular_name: "", budget_line_id: "",
   vendor_name: "", description: "", budget_allocated: null, total_bill_amount: null, advance_paid: null,
   balance_amt_payable: null,
   amount_to_be_paid: null, pending_amount: null, cgst_rate: 0, sgst_rate: 0, igst_rate: 0, tds_rate: 0, bank_account_name: "",
@@ -202,6 +203,7 @@ export function SpreadsheetEntryGrid({
           _dirty: false,
           id: String(remote.id),
           entry_date: remote.entry_date ?? selectedDate,
+          expense_group: getGroupForHead(remote.head_of_expense ?? ""),
           head_of_expense: remote.head_of_expense ?? "",
           sub_head_of_expense: remote.sub_head_of_expense ?? "",
           particular_name: remote.particular_name ?? "",
@@ -284,6 +286,7 @@ export function SpreadsheetEntryGrid({
         return {
           ...r, _dirty: true,
           particular_name: line.particular_name,
+          expense_group: getGroupForHead(line.head_of_expense),
           head_of_expense: line.head_of_expense,
           sub_head_of_expense: line.sub_head_of_expense,
           budget_line_id: line.id,
@@ -558,13 +561,25 @@ export function SpreadsheetEntryGrid({
         />
       ),
     },
+    { key: "expense_group", header: "Group", type: "select", width: 220,
+      placeholder: "Select group…", options: () => taxonomy.groups,
+      renderEdit: (_row, value, onChange) => (
+        <TaxonomyDropdown
+          bare
+          value={typeof value === "string" ? value : ""}
+          options={taxonomy.groups}
+          onChange={(next) => onChange(next)}
+          placeholder="Select group…"
+        />
+      ),
+    },
     { key: "head_of_expense", header: "Head of Expenses", type: "select", width: 190,
-      placeholder: "Select…", options: () => taxonomy.heads,
+      placeholder: "Select…", options: (r) => r.expense_group ? taxonomy.getHeadsForGroup(r.expense_group) : taxonomy.heads,
       renderEdit: (row, value, onChange) => (
         <TaxonomyDropdown
           bare
           value={typeof value === "string" ? value : ""}
-          options={taxonomy.heads}
+          options={row.expense_group ? taxonomy.getHeadsForGroup(row.expense_group) : taxonomy.heads}
           onChange={(next) => onChange(next)}
           onAdd={async (name, phase) => { await taxonomy.addHead(name, phase); }}
           requirePhaseOnAdd
@@ -739,8 +754,11 @@ export function SpreadsheetEntryGrid({
       // LINK (a line is head+sub+particular) — it must NOT erase a Party Name
       // the user typed first. The dropped budget_line_id is re-resolved (or a
       // new line created) for the new head+sub+party on Save (see resolvePayload).
-      if (field === "head_of_expense") {
+      if (field === "expense_group") {
+        d.head_of_expense = ""; d.sub_head_of_expense = ""; d.budget_line_id = "";
+      } else if (field === "head_of_expense") {
         d.sub_head_of_expense = ""; d.budget_line_id = "";
+        d.expense_group = getGroupForHead(String(value ?? ""));
       } else if (field === "sub_head_of_expense") {
         d.budget_line_id = "";
       }
@@ -775,6 +793,7 @@ export function SpreadsheetEntryGrid({
         const fresh: Row = {
           _key: _seq++, _dirty: false, id: String(remote.id),
           entry_date: remote.entry_date ?? selectedDate,
+          expense_group: getGroupForHead(remote.head_of_expense ?? ""),
           head_of_expense: remote.head_of_expense ?? "",
           sub_head_of_expense: remote.sub_head_of_expense ?? "",
           particular_name: remote.particular_name ?? "",
@@ -1172,7 +1191,7 @@ export function SpreadsheetEntryGrid({
         rows={rows}
         rowKey={(r) => r._key}
         onCellChange={onCellChange}
-        storageKey="expense-spreadsheet-v6"
+        storageKey="expense-spreadsheet-v7"
         rowsReorderable
         onRowsReorder={setRows}
       />

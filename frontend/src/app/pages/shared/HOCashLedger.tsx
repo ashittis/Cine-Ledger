@@ -50,6 +50,12 @@ interface HOEntry {
   extra?: Record<string, unknown>;
 }
 
+interface ProjectOption {
+  id: string;
+  name: string;
+  code: string;
+}
+
 /**
  * H/O Cash Ledger — Account's Team only. The team raises an H/O expense PR
  * (amount request through a Finance Controller / CEO / Producer chain); once
@@ -66,20 +72,23 @@ export function HOCashLedger() {
   const [loading, setLoading] = useState(true);
   const [raiseOpen, setRaiseOpen] = useState(false);
   const [spendOpen, setSpendOpen] = useState(false);
+  const [allProjects, setAllProjects] = useState<ProjectOption[]>([]);
 
   const load = useCallback(async () => {
     if (!projectId) return;
     setLoading(true);
     try {
-      const [prList, entryList] = await Promise.all([
+      const [prList, entryList, projectList] = await Promise.all([
         api.get<HOPRItem[]>(
           `/projects/${projectId}/payment-requisitions/queue?pr_type=ho_expense`,
           { fresh: true },
         ),
         api.get<{ entries: HOEntry[] }>(`/projects/${projectId}/entries?limit=500`, { fresh: true }),
+        api.get<ProjectOption[]>("/projects"),
       ]);
       setPrs(prList);
       setExpenses((entryList.entries || []).filter((e) => e.extra?.ho_cash === true));
+      setAllProjects(projectList);
     } catch {
       setPrs([]);
       setExpenses([]);
@@ -201,6 +210,7 @@ export function HOCashLedger() {
                 <tr className="border-b border-border text-[10px] uppercase tracking-[0.04em] text-muted-foreground">
                   <th className="px-4 py-2 text-left">Date</th>
                   <th className="px-3 py-2 text-left">Receiver</th>
+                  <th className="px-3 py-2 text-left">For</th>
                   <th className="px-3 py-2 text-left">Head</th>
                   <th className="px-3 py-2 text-left">Sub Head</th>
                   <th className="px-3 py-2 text-left">Description</th>
@@ -208,18 +218,34 @@ export function HOCashLedger() {
                 </tr>
               </thead>
               <tbody>
-                {sortedExpenses.map((e) => (
-                  <tr key={e.id} className="border-b border-border/60 hover:bg-secondary/20">
-                    <td className="px-4 py-2 text-muted-foreground whitespace-nowrap">{formatDate(e.entry_date)}</td>
-                    <td className="px-3 py-2 font-medium text-foreground">{e.vendor_name || "—"}</td>
-                    <td className="px-3 py-2">{e.head_of_expense || "—"}</td>
-                    <td className="px-3 py-2">{e.sub_head_of_expense || "—"}</td>
-                    <td className="px-3 py-2 max-w-[320px] truncate" title={e.description}>{e.description || "—"}</td>
-                    <td className="px-4 py-2 text-right font-mono tabular-nums font-semibold">
-                      {formatINRZero(Number(e.amount_to_be_paid))}
-                    </td>
-                  </tr>
-                ))}
+                {sortedExpenses.map((e) => {
+                  const hoFor = e.extra?.ho_for as string | undefined;
+                  const forProject = hoFor && hoFor !== "office"
+                    ? allProjects.find((p) => p.id === hoFor)
+                    : null;
+                  const forLabel = forProject
+                    ? `${forProject.code} — ${forProject.name}`
+                    : "Office";
+                  return (
+                    <tr key={e.id} className="border-b border-border/60 hover:bg-secondary/20">
+                      <td className="px-4 py-2 text-muted-foreground whitespace-nowrap">{formatDate(e.entry_date)}</td>
+                      <td className="px-3 py-2 font-medium text-foreground">{e.vendor_name || "—"}</td>
+                      <td className="px-3 py-2 whitespace-nowrap">
+                        <span className={`inline-flex items-center px-1.5 h-5 rounded text-[10px] font-medium ${
+                          forProject ? "bg-primary/10 text-primary" : "bg-secondary text-muted-foreground"
+                        }`}>
+                          {forLabel}
+                        </span>
+                      </td>
+                      <td className="px-3 py-2">{e.head_of_expense || "—"}</td>
+                      <td className="px-3 py-2">{e.sub_head_of_expense || "—"}</td>
+                      <td className="px-3 py-2 max-w-[260px] truncate" title={e.description}>{e.description || "—"}</td>
+                      <td className="px-4 py-2 text-right font-mono tabular-nums font-semibold">
+                        {formatINRZero(Number(e.amount_to_be_paid))}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           )}
@@ -236,6 +262,7 @@ export function HOCashLedger() {
         open={spendOpen}
         onClose={() => setSpendOpen(false)}
         projectId={projectId}
+        allProjects={allProjects}
         onSaved={() => { setSpendOpen(false); load(); }}
       />
     </div>
@@ -388,24 +415,33 @@ function HORaisePRDialog({
 
 interface SpendFormData {
   vendor_name: string; date: string; amount: string;
+  ho_for: string;
   head_of_expense: string; sub_head_of_expense: string; note: string;
 }
 
 function HOAddExpenseDialog({
-  open, onClose, projectId, onSaved,
-}: { open: boolean; onClose: () => void; projectId: string; onSaved: () => void }) {
+  open, onClose, projectId, allProjects, onSaved,
+}: { open: boolean; onClose: () => void; projectId: string; allProjects: ProjectOption[]; onSaved: () => void }) {
   const taxonomy = useProjectTaxonomy(projectId);
   const [loading, setLoading] = useState(false);
+  const [selectedGroup, setSelectedGroup] = useState("");
   const { register, handleSubmit, watch, setValue, reset } = useForm<SpendFormData>({
-    defaultValues: { vendor_name: "", date: todayISO(), amount: "", head_of_expense: "", sub_head_of_expense: "", note: "" },
+    defaultValues: { vendor_name: "", date: todayISO(), amount: "", ho_for: "office", head_of_expense: "", sub_head_of_expense: "", note: "" },
   });
   const head = watch("head_of_expense");
 
   useEffect(() => {
-    if (open) reset({ vendor_name: "", date: todayISO(), amount: "", head_of_expense: "", sub_head_of_expense: "", note: "" });
+    if (open) {
+      reset({ vendor_name: "", date: todayISO(), amount: "", ho_for: "office", head_of_expense: "", sub_head_of_expense: "", note: "" });
+      setSelectedGroup("");
+    }
   }, [open, reset]);
 
   const subHeadOptions = useMemo(() => (head ? taxonomy.getSubheads(head) : []), [head, taxonomy]);
+  const headOptions = useMemo(
+    () => selectedGroup ? taxonomy.getHeadsForGroup(selectedGroup) : taxonomy.heads,
+    [selectedGroup, taxonomy],
+  );
 
   const onSubmit = async (data: SpendFormData) => {
     setLoading(true);
@@ -435,8 +471,8 @@ function HOAddExpenseDialog({
         payment_mode: "cash",
         is_advance_breakdown: false,
         // Marks this as an H/O Cash Ledger note (tracking only — never counts
-        // into budget burn or any cashier float).
-        extra: { ho_cash: true },
+        // into budget burn or any cashier float). ho_for = project ID or "office".
+        extra: { ho_cash: true, ho_for: data.ho_for || "office" },
       });
       toast.success("Expense noted");
       onSaved();
@@ -452,7 +488,7 @@ function HOAddExpenseDialog({
       <DialogContent className="max-w-lg">
         <DialogHeader><DialogTitle>Add H/O Expense</DialogTitle></DialogHeader>
         <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
-          <div className="grid grid-cols-3 gap-3">
+          <div className="grid grid-cols-2 gap-3">
             <div>
               <Label className="text-[11px]" htmlFor="ho_vendor">Receiver&apos;s name</Label>
               <Input id="ho_vendor" className="h-9 text-[12px]" placeholder="Who was paid"
@@ -462,6 +498,25 @@ function HOAddExpenseDialog({
               <Label className="text-[11px]" htmlFor="ho_date">Date</Label>
               <Input id="ho_date" type="date" className="h-9 text-[12px]" {...register("date")} />
             </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <Label className="text-[11px]" htmlFor="ho_for">For (Movie / Office)</Label>
+              <select
+                id="ho_for"
+                className="w-full h-9 px-3 rounded-md border border-input bg-background text-[12px] outline-none focus:ring-2 focus:ring-primary/30"
+                value={watch("ho_for")}
+                onChange={(e) => setValue("ho_for", e.target.value)}
+              >
+                <option value="office">Office</option>
+                {allProjects.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.code} — {p.name}
+                  </option>
+                ))}
+              </select>
+            </div>
             <div>
               <Label className="text-[11px]" htmlFor="ho_exp_amount">Amount (₹)</Label>
               <Input id="ho_exp_amount" type="number" step="0.01" className="h-9 text-[12px]"
@@ -469,14 +524,31 @@ function HOAddExpenseDialog({
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-3 gap-3">
+            <div>
+              <Label className="text-[11px]">Group</Label>
+              <TaxonomyDropdown
+                value={selectedGroup}
+                onChange={(v) => {
+                  setSelectedGroup(v);
+                  setValue("head_of_expense", "");
+                  setValue("sub_head_of_expense", "");
+                }}
+                options={taxonomy.groups}
+                placeholder="Select group…"
+              />
+            </div>
             <div>
               <Label className="text-[11px]">Head of expense</Label>
               <TaxonomyDropdown
                 value={head}
-                onChange={(v) => { setValue("head_of_expense", v); setValue("sub_head_of_expense", ""); }}
-                options={taxonomy.heads}
-                placeholder="Select head…"
+                onChange={(v) => {
+                  setValue("head_of_expense", v);
+                  setValue("sub_head_of_expense", "");
+                  setSelectedGroup(taxonomy.getGroupForHead(v));
+                }}
+                options={headOptions}
+                placeholder={selectedGroup ? "Select head…" : "Pick group first"}
               />
             </div>
             <div>

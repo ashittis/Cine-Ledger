@@ -79,9 +79,29 @@ class CustomTaxonomyUpdate(BaseModel):
     # head name → production phase ("Pre Production" | "Running Process" | "Post Production").
     # Only meaningful for custom heads; static heads come from HEAD_TO_PHASE constant.
     head_phases: dict[str, str] = {}
+    # head name → taxonomy group (e.g. "ARTISTE") for custom heads.
+    head_groups: dict[str, str] = {}
 
 
 class CustomTaxonomyOut(BaseModel):
     heads: list[str] = []
     subheads: dict[str, list[str]] = {}
     head_phases: dict[str, str] = {}
+    head_groups: dict[str, str] = {}
+
+
+class TaxonomyRenameRequest(BaseModel):
+    """Rename a CUSTOM head or sub-head; the change cascades into entries,
+    budget lines, the Total Movie Budget and the Movie Budget workbook."""
+    kind: str                 # "head" | "subhead"
+    head: str | None = None   # parent head — required when kind == "subhead"
+    old: str
+    new: str
+
+
+class TaxonomyDeleteRequest(BaseModel):
+    """Delete a CUSTOM head or sub-head. Refused (409) while any entry or
+    budget line still references it."""
+    kind: str                 # "head" | "subhead"
+    head: str | None = None   # parent head — required when kind == "subhead"
+    name: str

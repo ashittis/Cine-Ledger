@@ -782,7 +782,7 @@ def _rewrite_bare_refs(formula: str, row: int) -> str:
 # color_class → openpyxl fill (matches the frontend ROW_COLOR_BG palette).
 MOVIE_BUDGET_COLOR_FILLS = {
     "yellow": "FFE599",   # GROUP_HEADER (yellow)
-    "salmon": "F4CCCC",   # GROUP_HEADER (salmon / ATL)
+    "salmon": "F4CCCC",   # GROUP_HEADER (salmon / Artiste)
     "green":  "D9EAD3",   # TOTAL row
     "blue":   "BDD7EE",   # HEADER strip
     "gray":   "EEEEEE",
@@ -791,6 +791,7 @@ MOVIE_BUDGET_COLOR_FILLS = {
 MOVIE_BUDGET_HEADER_FILL = "BDD7EE"
 MOVIE_BUDGET_NUMERIC_COLUMNS = {
     "no_of_units", "qty_per_units", "rate", "amount", "group_wise_total",
+    "total", "spent", "remaining",
 }
 
 
@@ -798,11 +799,16 @@ def _mb_value_for_col(row, col_key: str):
     """Pull the value for a given column key off a MovieBudgetRow.
 
     monthly_* and custom_* keys live in `custom_fields`; everything else is
-    a plain attribute on the row.
+    a plain attribute on the row. v2 computed cells (total/spent/remaining)
+    are pre-filled into custom_fields by the export endpoint, so fall back
+    to custom_fields when the attribute is missing or empty.
     """
     if col_key.startswith("monthly_") or col_key.startswith("custom_"):
         return (row.custom_fields or {}).get(col_key)
-    return getattr(row, col_key, None)
+    val = getattr(row, col_key, None)
+    if val is None:
+        return (row.custom_fields or {}).get(col_key)
+    return val
 
 
 def build_movie_budget_workbook_xlsx(project, workbook) -> bytes:
@@ -926,109 +932,6 @@ def build_movie_budget_workbook_xlsx(project, workbook) -> bytes:
 
 
 # ─────────────────────────────────────────────────────────────────────────
-# Movie Budget xlsx import — Phase 3
-# ─────────────────────────────────────────────────────────────────────────
-
-def parse_movie_budget_section_xlsx(file_bytes: bytes, section) -> dict:
-    """Parse an uploaded Movie Budget section .xlsx and return a diff vs
-    the given section. Doesn't write anything — caller decides commit.
-
-    Match strategy: by `acct_number` (first column or matching column).
-    Locked rows are appended to `skipped` (their structural fields can't
-    change via import). New rows are inserted into the nearest group by
-    numeric prefix (`1240` → group `1200`).
-    """
-    from openpyxl import load_workbook
-    wb = load_workbook(filename=io.BytesIO(file_bytes), data_only=True)
-    ws = wb.active
-
-    # Build acct_number → row map of the *current* section.
-    live_rows = [r for r in section.rows if r.deleted_at is None]
-    by_acct = {(r.acct_number or "").strip(): r for r in live_rows if r.acct_number}
-    # Group lookup by acct prefix for inserts.
-    group_by_acct: dict[str, str] = {}  # acct → group_id (GROUP_HEADER.id)
-    for r in live_rows:
-        if r.row_type.value == "GROUP_HEADER" and r.acct_number:
-            group_by_acct[r.acct_number.strip()] = r.id
-
-    # Column header row detection — find the first row with at least one cell
-    # that matches a column_config label.
-    col_labels = [c["label"] for c in (section.column_config or []) if c.get("visible") is not False]
-    label_to_key = {c["label"]: c["key"] for c in (section.column_config or [])}
-    header_row_idx = None
-    col_map: dict[int, str] = {}  # 1-based excel column index → row attribute key
-
-    for r_idx in range(1, min(ws.max_row, 15) + 1):
-        matches = 0
-        local_map: dict[int, str] = {}
-        for c_idx in range(1, ws.max_column + 1):
-            val = ws.cell(row=r_idx, column=c_idx).value
-            if isinstance(val, str) and val in label_to_key:
-                local_map[c_idx] = label_to_key[val]
-                matches += 1
-        if matches >= max(2, len(col_labels) // 3):
-            header_row_idx = r_idx
-            col_map = local_map
-            break
-
-    if header_row_idx is None:
-        return {"updated": [], "inserted": [], "skipped": [],
-                "error": "Could not locate column header row in upload."}
-
-    # Walk data rows.
-    updated: list[dict] = []
-    inserted: list[dict] = []
-    skipped: list[dict] = []
-
-    for r_idx in range(header_row_idx + 1, ws.max_row + 1):
-        row_values: dict[str, object] = {}
-        for c_idx, key in col_map.items():
-            v = ws.cell(row=r_idx, column=c_idx).value
-            row_values[key] = v
-        acct = (row_values.get("acct_number") or "")
-        acct = str(acct).strip() if acct is not None else ""
-        if not acct:
-            # Blank rows / pure header rows in the upload.
-            continue
-
-        if acct in by_acct:
-            existing = by_acct[acct]
-            if existing.is_locked:
-                skipped.append({"acct": acct, "reason": "locked", "row_id": existing.id})
-                continue
-            # Editable diff.
-            diff: dict[str, object] = {"id": existing.id, "acct_number": acct}
-            for k in ("description", "unit", "no_of_units", "qty_per_units",
-                      "rate", "remarks"):
-                if k in row_values:
-                    diff[k] = row_values[k]
-            updated.append(diff)
-        else:
-            # Infer group from acct prefix (1240 → 1200, 510 → 500, etc.).
-            group_id: str | None = None
-            if acct.isdigit():
-                ln = len(acct)
-                # Try prefixes from longest to shortest stripping trailing chars.
-                for trunc in range(ln - 1, 0, -1):
-                    candidate = acct[:trunc].ljust(ln, "0")
-                    if candidate in group_by_acct:
-                        group_id = group_by_acct[candidate]
-                        break
-            inserted.append({
-                "acct_number": acct,
-                "description": row_values.get("description"),
-                "unit": row_values.get("unit"),
-                "no_of_units": row_values.get("no_of_units"),
-                "qty_per_units": row_values.get("qty_per_units"),
-                "rate": row_values.get("rate"),
-                "remarks": row_values.get("remarks"),
-                "group_id": group_id,
-            })
-
-    return {"updated": updated, "inserted": inserted, "skipped": skipped}
-
-
-# ─────────────────────────────────────────────────────────────────────────
 # Total Movie Budget — .xlsx import
 # ─────────────────────────────────────────────────────────────────────────
 
@@ -1074,10 +977,8 @@ def parse_budget_lines_xlsx(file_bytes: bytes, existing_lines: list) -> dict:
     """Parse an uploaded Total Movie Budget .xlsx and diff vs the project.
 
     Match strategy: (head_of_expense, sub_head_of_expense, particular_name)
-    triplet. Rows missing any of the three are skipped. Returns the same
-    `{updated, inserted, skipped}` shape as
-    `parse_movie_budget_section_xlsx` so the frontend can reuse the existing
-    `ImportPreviewDialog`.
+    triplet. Rows missing any of the three are skipped. Returns an
+    `{updated, inserted, skipped}` diff shape for the import preview UI.
     """
     from openpyxl import load_workbook
     wb = load_workbook(filename=io.BytesIO(file_bytes), data_only=True)

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { EditableSheet, type SheetColumn } from "@/app/components/shared/EditableSheet";
 import { Button } from "@/app/components/ui/button";
 import {
@@ -15,12 +15,15 @@ import {
 } from "@/app/components/ui/dropdown-menu";
 import {
   Save, Plus, FolderPlus, Columns3, ChevronsUpDown, ChevronsDownUp, StickyNote,
-  Upload, BookmarkPlus, ChevronDown,
+  ChevronDown, Pencil, Trash2,
 } from "lucide-react";
 import { RowActionsMenu } from "./RowActionsMenu";
 import { AddGroupDialog, type NewGroup } from "./AddGroupDialog";
+import { AddSubheadRowDialog } from "./AddSubheadRowDialog";
+import { AddHeadBlockDialog } from "./AddHeadBlockDialog";
 import { ColumnManagerSheet } from "./ColumnManagerSheet";
 import type { UndoOp } from "./useUndoStack";
+import type { UseProjectTaxonomy } from "@/app/hooks/useProjectTaxonomy";
 import { evaluate as evalFormula } from "@/app/lib/formula";
 
 // ── Types ────────────────────────────────────────────────────────────────
@@ -34,6 +37,8 @@ export interface MBRow {
   row_type: MBRowType;
   group_id: string | null;
   acct_number: string | null;
+  head_of_expense: string | null;
+  sub_head_of_expense: string | null;
   description: string | null;
   unit: string | null;
   no_of_units: number | null;
@@ -65,11 +70,12 @@ export interface MBSection {
   tab_key: string;
   section_type: string;
   display_name: string;
+  tab_label?: string | null;
+  taxonomy_head?: string | null;
   tab_order: number;
   section_order: number;
   column_config: MBColumnDef[];
   is_hidden: boolean;
-  summary_row_id: string | null;
   rows: Array<Omit<MBRow, "_key" | "extras" | "note"> & {
     note?: string | null;
     custom_fields?: Record<string, unknown>;
@@ -108,6 +114,8 @@ export const toLocalRows = (rows: MBSection["rows"]): MBRow[] =>
     row_type: r.row_type,
     group_id: r.group_id ?? null,
     acct_number: r.acct_number ?? null,
+    head_of_expense: r.head_of_expense ?? null,
+    sub_head_of_expense: r.sub_head_of_expense ?? null,
     description: r.description ?? null,
     unit: r.unit ?? null,
     no_of_units: r.no_of_units !== null && r.no_of_units !== undefined ? Number(r.no_of_units) : null,
@@ -137,22 +145,40 @@ interface Props {
   onReorderRows?: (sectionId: string, updates: Array<{ id: string; row_order: number; group_id?: string | null }>) => Promise<void>;
   /** Push an op onto the workbook-wide undo stack. */
   pushUndo?: (op: UndoOp) => void;
-  /** Open "Save as template" dialog with this section pre-selected. */
-  onSaveAsTemplate?: (sectionId: string, sectionLabel: string) => void;
-  /** Open file picker → upload .xlsx → show preview → commit. */
-  onImportXlsx?: (sectionId: string) => void;
+  /** v2 — live actuals maps from the workbook response. */
+  estimateByHead?: Record<string, number>;
+  spentByHead?: Record<string, number>;
+  spentByHeadSub?: Record<string, Record<string, number>>;
+  /** v2 — project taxonomy hook result; enables taxonomy-aware add row/block. */
+  taxonomy?: UseProjectTaxonomy;
+  /** v2 — the taxonomy group of this tab (add-block creates heads under it). */
+  groupName?: string | null;
+  /** v2 — location-block controls (rename heading / delete the block). */
+  onRenameSection?: (sectionId: string, name: string) => Promise<void>;
+  onDeleteSection?: (section: MBSection) => void;
 }
 
 export function MovieBudgetSection({
   section, readOnly, onSave, onColumnConfigChange,
   onDuplicateRow, onDeleteRow, onReorderRows, pushUndo,
-  onSaveAsTemplate, onImportXlsx,
+  estimateByHead, spentByHead, spentByHeadSub, taxonomy, groupName,
+  onRenameSection, onDeleteSection,
 }: Props) {
   const [rows, setRows] = useState<MBRow[]>(() => toLocalRows(section.rows));
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
+
+  // Re-sync from the server after a save/reload (fresh UUIDs replace tmp ids,
+  // server-computed totals arrive). Never clobbers in-progress edits — only
+  // syncs while the section has no unsaved changes.
+  useEffect(() => {
+    if (!dirty) setRows(toLocalRows(section.rows));
+  }, [section.rows, dirty]);
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set());
   const [showAddGroup, setShowAddGroup] = useState(false);
+  // v2 — taxonomy-aware add row/block dialogs.
+  const [addSubheadFor, setAddSubheadFor] = useState<{ groupId: string; head: string } | null>(null);
+  const [showAddHeadBlock, setShowAddHeadBlock] = useState(false);
   const [showColumnMgr, setShowColumnMgr] = useState(false);
   const [notePopFor, setNotePopFor] = useState<MBRow | null>(null);
   const [noteText, setNoteText] = useState("");
@@ -167,6 +193,41 @@ export function MovieBudgetSection({
       .map((r) => ({ id: r.id, display_name: r.description ?? "—", acct_number: r.acct_number })),
     [rows],
   );
+
+  // Live per-group amount totals (recompute as the user types, before save).
+  const liveGroupTotals = useMemo(() => {
+    const totals = new Map<string, number>();
+    for (const r of rows) {
+      if (r.row_type !== "DATA" || !r.group_id) continue;
+      const a = num(r.no_of_units) * num(r.qty_per_units) * num(r.rate);
+      totals.set(r.group_id, (totals.get(r.group_id) ?? 0) + a);
+    }
+    return totals;
+  }, [rows]);
+
+  // Summary tab — walk rows in order accumulating per-group + grand totals
+  // from the estimate/spent maps; TOTAL rows read their accumulated value.
+  const summaryComputed = useMemo(() => {
+    const map = new Map<number, { total: number; spent: number }>();
+    if (section.section_type !== "SUMMARY") return map;
+    let gt = 0, gs = 0, grandT = 0, grandS = 0;
+    for (const r of rows) {
+      if (r.row_type === "HEADER") {
+        gt = 0; gs = 0;
+      } else if (r.row_type === "DATA" && r.head_of_expense) {
+        const t = Number(estimateByHead?.[r.head_of_expense] ?? 0) || 0;
+        const s = Number(spentByHead?.[r.head_of_expense] ?? 0) || 0;
+        map.set(r._key, { total: t, spent: s });
+        gt += t; gs += s; grandT += t; grandS += s;
+      } else if (r.row_type === "TOTAL") {
+        const scope = r.extras?.summary_scope;
+        map.set(r._key, scope === "grand"
+          ? { total: grandT, spent: grandS }
+          : { total: gt, spent: gs });
+      }
+    }
+    return map;
+  }, [rows, section.section_type, estimateByHead, spentByHead]);
 
   // Filter rows by collapsed groups for rendering.
   const visibleRows = useMemo(() => {
@@ -189,6 +250,66 @@ export function MovieBudgetSection({
     const dataCols = visibleCols.map((c): SheetColumn<MBRow> => {
       // Computed columns
       if (c.computed) {
+        // v2 — Summary tab rollups (per head, from the actuals maps).
+        if (c.formula === "head_total" || c.formula === "head_spent" || c.formula === "head_remaining") {
+          return {
+            key: c.key, header: c.label, type: "computed",
+            width: c.width ?? 150,
+            cellClass: (r) =>
+              (r.row_type === "TOTAL" ? "font-semibold " : "") +
+              "bg-secondary/20 text-right font-mono tabular-nums",
+            compute: (r) => {
+              const v = summaryComputed.get(r._key);
+              if (!v) return null;
+              if (c.formula === "head_total") return v.total;
+              if (c.formula === "head_spent") return v.spent;
+              return v.total - v.spent;
+            },
+            format: (v) => v === null || v === undefined ? "—" : fmtINR(Number(v)),
+          };
+        }
+        // v2 — per-row SPENT from PAID-PR entries matched by head + sub.
+        if (c.formula === "sub_spent") {
+          return {
+            key: c.key, header: c.label, type: "computed",
+            width: c.width ?? 120,
+            cellClass: "bg-amber-50/40 text-right font-mono tabular-nums",
+            compute: (r) => {
+              if (r.row_type === "DATA" && r.head_of_expense) {
+                return Number(spentByHeadSub?.[r.head_of_expense]?.[r.sub_head_of_expense ?? ""] ?? 0) || 0;
+              }
+              if (r.row_type === "TOTAL" && r.head_of_expense) {
+                return Number(spentByHead?.[r.head_of_expense] ?? 0) || 0;
+              }
+              return null;
+            },
+            format: (v) => v === null || v === undefined || v === 0 ? "—" : fmtINR(Number(v)),
+          };
+        }
+        // v2 — REMAINING = live amount − spent (updates while typing).
+        if (c.formula === "amount_minus_spent") {
+          return {
+            key: c.key, header: c.label, type: "computed",
+            width: c.width ?? 120,
+            cellClass: "bg-emerald-50/40 text-right font-mono tabular-nums",
+            compute: (r) => {
+              if (r.row_type === "DATA" && r.head_of_expense) {
+                const amt = num(r.no_of_units) * num(r.qty_per_units) * num(r.rate);
+                const spent = Number(spentByHeadSub?.[r.head_of_expense]?.[r.sub_head_of_expense ?? ""] ?? 0) || 0;
+                if (amt === 0 && spent === 0) return null;
+                return amt - spent;
+              }
+              if (r.row_type === "TOTAL" && r.head_of_expense) {
+                const amt = r.group_id ? (liveGroupTotals.get(r.group_id) ?? 0) : 0;
+                const spent = Number(spentByHead?.[r.head_of_expense] ?? 0) || 0;
+                if (amt === 0 && spent === 0) return null;
+                return amt - spent;
+              }
+              return null;
+            },
+            format: (v) => v === null || v === undefined ? "—" : fmtINR(Number(v)),
+          };
+        }
         if (c.formula === "sum_group") {
           return {
             key: c.key, header: c.label, type: "computed",
@@ -219,6 +340,14 @@ export function MovieBudgetSection({
           width: c.width ?? 120,
           cellClass: "bg-secondary/30 font-semibold text-right font-mono tabular-nums",
           compute: (r) => {
+            // TOTAL rows show their group's live sum in the Amount column
+            // (the standalone "Group wise Total" column is gone in v2).
+            if (r.row_type === "TOTAL") {
+              const total = r.group_id
+                ? (liveGroupTotals.get(r.group_id) ?? 0)
+                : null;
+              return total === 0 ? null : total;
+            }
             if (r.row_type !== "DATA") return null;
             const n = num(r.no_of_units);
             const q = num(r.qty_per_units);
@@ -320,7 +449,7 @@ export function MovieBudgetSection({
     }
     return dataCols;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visibleCols, readOnly, groups]);
+  }, [visibleCols, readOnly, groups, summaryComputed, liveGroupTotals, spentByHead, spentByHeadSub]);
 
   // Cell change handler.
   const onCellChange = useCallback(
@@ -354,12 +483,9 @@ export function MovieBudgetSection({
 
   const markDirty = () => setDirty(true);
 
-  const handleAddRow = useCallback((targetGroupId?: string | null) => {
-    // Default target: last group in the section.
-    const gid = targetGroupId === undefined
-      ? (groups[groups.length - 1]?.id ?? null)
-      : targetGroupId;
-
+  /** Insert a DATA row into a group. `head`/`sub` wire the row into the
+   *  taxonomy so SPENT matches it; both null for plain (custom) sections. */
+  const insertRow = useCallback((gid: string | null, head: string | null, sub: string | null) => {
     // Auto-assign next numeric acct_number based on the highest existing in
     // the target group. e.g. group has 200, 201, …, 218 → new row gets 219.
     // Falls back to null when the group has no numeric accts.
@@ -378,7 +504,9 @@ export function MovieBudgetSection({
     const newRow: MBRow = {
       _key: _localSeq++, id: tempId(), row_order: rowsRef.current.length,
       row_type: "DATA", group_id: gid,
-      acct_number: autoAcct, description: "", unit: null,
+      acct_number: autoAcct,
+      head_of_expense: head, sub_head_of_expense: sub,
+      description: sub ?? "", unit: null,
       no_of_units: null, qty_per_units: null, rate: null,
       amount: null, group_wise_total: null, remarks: null,
       is_locked: false, color_class: null, note: null, extras: {},
@@ -411,14 +539,37 @@ export function MovieBudgetSection({
       label: "Add row",
       revert: () => setRows((prev) => prev.filter((r) => r._key !== newRow._key)),
     });
-  }, [groups, pushUndo]);
+  }, [pushUndo]);
+
+  const handleAddRow = useCallback((targetGroupId?: string | null) => {
+    // Default target: last group in the section.
+    const gid = targetGroupId === undefined
+      ? (groups[groups.length - 1]?.id ?? null)
+      : targetGroupId;
+
+    // Taxonomy-wired block (its GROUP_HEADER carries a head): adding a row =
+    // adding a custom sub-head — go through the dialog so the sub-head is
+    // registered project-wide first.
+    if (gid && taxonomy) {
+      const header = rowsRef.current.find(
+        (r) => r.id === gid && r.row_type === "GROUP_HEADER",
+      );
+      if (header?.head_of_expense) {
+        setAddSubheadFor({ groupId: gid, head: header.head_of_expense });
+        return;
+      }
+    }
+    insertRow(gid, null, null);
+  }, [groups, taxonomy, insertRow]);
 
   const handleAddGroup = useCallback((g: NewGroup) => {
     const headerId = tempId();
     const headerRow: MBRow = {
       _key: _localSeq++, id: headerId, row_order: 0,
       row_type: "GROUP_HEADER", group_id: null,
-      acct_number: g.acct_number, description: g.display_name, unit: null,
+      acct_number: g.acct_number,
+      head_of_expense: null, sub_head_of_expense: null,
+      description: g.display_name, unit: null,
       no_of_units: null, qty_per_units: null, rate: null,
       amount: null, group_wise_total: null, remarks: null,
       is_locked: false, color_class: g.color_class, note: null, extras: {},
@@ -428,7 +579,9 @@ export function MovieBudgetSection({
       newRows.push({
         _key: _localSeq++, id: tempId(), row_order: 0,
         row_type: "DATA", group_id: headerId,
-        acct_number: null, description: "", unit: null,
+        acct_number: null,
+        head_of_expense: null, sub_head_of_expense: null,
+        description: "", unit: null,
         no_of_units: null, qty_per_units: null, rate: null,
         amount: null, group_wise_total: null, remarks: null,
         is_locked: false, color_class: null, note: null, extras: {},
@@ -437,7 +590,9 @@ export function MovieBudgetSection({
     newRows.push({
       _key: _localSeq++, id: tempId(), row_order: 0,
       row_type: "TOTAL", group_id: headerId,
-      acct_number: "", description: `Total (${g.acct_number || g.display_name})`,
+      acct_number: "",
+      head_of_expense: null, sub_head_of_expense: null,
+      description: `Total (${g.acct_number || g.display_name})`,
       unit: null, no_of_units: null, qty_per_units: null, rate: null,
       amount: null, group_wise_total: null, remarks: null,
       is_locked: false, color_class: "green", note: null, extras: {},
@@ -461,6 +616,40 @@ export function MovieBudgetSection({
     pushUndo?.({
       label: "Add group",
       revert: () => setRows((prev) => prev.filter((r) => !newRows.some((n) => n._key === r._key))),
+    });
+  }, [pushUndo]);
+
+  /** v2 — add a taxonomy HEAD block: the head was just registered in the
+   *  custom taxonomy (so it propagates project-wide); insert the local
+   *  GROUP_HEADER + TOTAL skeleton wired to it. */
+  const handleAddHeadBlock = useCallback((headName: string) => {
+    const headerId = tempId();
+    const headerRow: MBRow = {
+      _key: _localSeq++, id: headerId, row_order: 0,
+      row_type: "GROUP_HEADER", group_id: null,
+      acct_number: null,
+      head_of_expense: headName, sub_head_of_expense: null,
+      description: headName.toUpperCase(), unit: null,
+      no_of_units: null, qty_per_units: null, rate: null,
+      amount: null, group_wise_total: null, remarks: null,
+      is_locked: true, color_class: "yellow", note: null, extras: {},
+    };
+    const totalRow: MBRow = {
+      _key: _localSeq++, id: tempId(), row_order: 0,
+      row_type: "TOTAL", group_id: headerId,
+      acct_number: null,
+      head_of_expense: headName, sub_head_of_expense: null,
+      description: `Total (${headName})`, unit: null,
+      no_of_units: null, qty_per_units: null, rate: null,
+      amount: null, group_wise_total: null, remarks: null,
+      is_locked: true, color_class: "green", note: null, extras: {},
+    };
+    setRows((prev) => [...prev, headerRow, totalRow]);
+    markDirty();
+    pushUndo?.({
+      label: "Add head block",
+      revert: () => setRows((prev) =>
+        prev.filter((r) => r._key !== headerRow._key && r._key !== totalRow._key)),
     });
   }, [pushUndo]);
 
@@ -588,15 +777,65 @@ export function MovieBudgetSection({
     await onColumnConfigChange(section.id, next);
   }, [onColumnConfigChange, section.id]);
 
+  // Location blocks: the heading is the typable location name — renamable
+  // inline (pencil) and the whole block is deletable (trash).
+  const isLocationBlock = section.section_type === "LOCATION_BLOCK";
+  const [renamingBlock, setRenamingBlock] = useState(false);
+  const [blockNameDraft, setBlockNameDraft] = useState("");
+  const commitBlockRename = useCallback(async () => {
+    setRenamingBlock(false);
+    const name = blockNameDraft.trim();
+    if (!name || name === section.display_name || !onRenameSection) return;
+    await onRenameSection(section.id, name);
+  }, [blockNameDraft, section.display_name, section.id, onRenameSection]);
+
   return (
     // No `overflow-hidden` on <section> so the sticky header below sticks to
     // the TabsContent scroll container (the workbook-level scroll), not to
     // this section's own bounds.
     <section className="bg-card border border-border rounded-lg flex flex-col">
       <header className="sticky top-0 z-30 flex items-center justify-between gap-2 px-4 py-2 border-b border-border bg-card rounded-t-lg shadow-sm">
-        <h3 className="text-[12px] font-semibold uppercase tracking-wide text-foreground truncate">
-          {section.display_name}
-        </h3>
+        <div className="flex items-center gap-1.5 min-w-0">
+          {renamingBlock ? (
+            <input
+              autoFocus
+              value={blockNameDraft}
+              onChange={(e) => setBlockNameDraft(e.target.value)}
+              onBlur={() => void commitBlockRename()}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") { e.preventDefault(); void commitBlockRename(); }
+                if (e.key === "Escape") setRenamingBlock(false);
+              }}
+              className="bg-transparent border-b border-primary outline-none px-1 text-[12px] font-semibold uppercase tracking-wide w-48"
+            />
+          ) : (
+            <h3 className="text-[12px] font-semibold uppercase tracking-wide text-foreground truncate">
+              {section.display_name}
+            </h3>
+          )}
+          {!readOnly && isLocationBlock && !renamingBlock && (
+            <>
+              {onRenameSection && (
+                <button
+                  onClick={() => { setBlockNameDraft(section.display_name); setRenamingBlock(true); }}
+                  title="Rename this location block"
+                  className="h-6 w-6 inline-flex items-center justify-center rounded hover:bg-secondary text-muted-foreground hover:text-foreground"
+                >
+                  <Pencil size={11} />
+                </button>
+              )}
+              {onDeleteSection && (
+                <button
+                  onClick={() => onDeleteSection(section)}
+                  title="Delete this location block"
+                  className="h-6 w-6 inline-flex items-center justify-center rounded hover:bg-secondary text-muted-foreground hover:text-destructive"
+                >
+                  <Trash2 size={11} />
+                </button>
+              )}
+            </>
+          )}
+        </div>
         {!readOnly && (
           <div className="flex items-center gap-1.5">
             {groups.length <= 1 ? (
@@ -626,9 +865,18 @@ export function MovieBudgetSection({
                 </DropdownMenuContent>
               </DropdownMenu>
             )}
-            <Button variant="outline" size="sm" onClick={() => setShowAddGroup(true)} title="Add group">
-              <FolderPlus size={12} /> Group
-            </Button>
+            {section.section_type !== "LOCATION_BLOCK" && (
+              groupName && taxonomy ? (
+                <Button variant="outline" size="sm" onClick={() => setShowAddHeadBlock(true)}
+                  title={`Add a new head of expense under ${groupName} — propagates project-wide`}>
+                  <FolderPlus size={12} /> Head of Expense
+                </Button>
+              ) : (
+                <Button variant="outline" size="sm" onClick={() => setShowAddGroup(true)} title="Add group">
+                  <FolderPlus size={12} /> Group
+                </Button>
+              )
+            )}
             <Button variant="outline" size="sm" onClick={() => setShowColumnMgr(true)} title="Manage columns">
               <Columns3 size={12} /> Columns
             </Button>
@@ -638,20 +886,6 @@ export function MovieBudgetSection({
                 {allCollapsed
                   ? <><ChevronsUpDown size={12} /> Expand all</>
                   : <><ChevronsDownUp size={12} /> Collapse all</>}
-              </Button>
-            )}
-            {onImportXlsx && (
-              <Button variant="outline" size="sm"
-                onClick={() => onImportXlsx(section.id)}
-                title="Import rows from an .xlsx file">
-                <Upload size={12} /> Import
-              </Button>
-            )}
-            {onSaveAsTemplate && (
-              <Button variant="outline" size="sm"
-                onClick={() => onSaveAsTemplate(section.id, section.display_name)}
-                title="Save this section's structure as a reusable template">
-                <BookmarkPlus size={12} /> Save as template
               </Button>
             )}
             <Button
@@ -681,6 +915,30 @@ export function MovieBudgetSection({
         onClose={() => setShowAddGroup(false)}
         existingGroups={groups}
         onCreate={handleAddGroup}
+      />
+
+      {/* v2 — adding a row in a taxonomy block registers a custom sub-head. */}
+      <AddSubheadRowDialog
+        open={!!addSubheadFor}
+        onClose={() => setAddSubheadFor(null)}
+        head={addSubheadFor?.head ?? ""}
+        onCreate={async (name) => {
+          if (!addSubheadFor || !taxonomy) return;
+          await taxonomy.addSubhead(addSubheadFor.head, name);
+          insertRow(addSubheadFor.groupId, addSubheadFor.head, name);
+        }}
+      />
+
+      {/* v2 — adding a block registers a custom head under this tab's group. */}
+      <AddHeadBlockDialog
+        open={showAddHeadBlock}
+        onClose={() => setShowAddHeadBlock(false)}
+        group={groupName ?? ""}
+        onCreate={async (name) => {
+          if (!taxonomy || !groupName) return;
+          await taxonomy.addHead(name, undefined, groupName);
+          handleAddHeadBlock(name);
+        }}
       />
 
       <ColumnManagerSheet

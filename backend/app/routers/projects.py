@@ -12,6 +12,7 @@ from app.schemas.project import LocationsUpdate
 from app.schemas.project import (
     ProjectCreate, ProjectUpdate, ProjectOut, ExtraColumnsUpdate,
     CustomTaxonomyUpdate, CustomTaxonomyOut,
+    TaxonomyRenameRequest, TaxonomyDeleteRequest,
 )
 from app.dependencies.access import assert_project_access
 from app.services.realtime_bus import RealtimeBus
@@ -357,6 +358,8 @@ async def get_custom_taxonomy(
     return CustomTaxonomyOut(
         heads=list(data.get("heads", []) or []),
         subheads=dict(data.get("subheads", {}) or {}),
+        head_phases=dict(data.get("head_phases", {}) or {}),
+        head_groups=dict(data.get("head_groups", {}) or {}),
     )
 
 
@@ -381,7 +384,9 @@ async def set_custom_taxonomy(
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
 
-    cleaned = normalize_taxonomy_update(body.heads, body.subheads, body.head_phases)
+    cleaned = normalize_taxonomy_update(
+        body.heads, body.subheads, body.head_phases, body.head_groups,
+    )
     project.custom_taxonomy = cleaned
     # JSONB needs an explicit dirty flag when we replace the dict reference.
     flag_modified(project, "custom_taxonomy")
@@ -393,6 +398,312 @@ async def set_custom_taxonomy(
         {"type": "updated", "client_id": x_client_id, "row": cleaned},
     )
     return CustomTaxonomyOut(**cleaned)
+
+
+# Roles allowed to rename/delete custom taxonomy entries (mirrors the
+# accounts-side ownership of the Movie Budget / Vendor Registration).
+_TAXONOMY_EDIT_ROLES = (Role.ACCOUNTANT, Role.ACCOUNTS_TEAM, Role.ADMIN)
+
+
+async def _load_project_or_404(db: AsyncSession, project_id: str) -> Project:
+    project = (await db.execute(
+        select(Project).where(Project.id == project_id)
+    )).scalar_one_or_none()
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    return project
+
+
+def _ci_in(name: str, pool: list[str]) -> bool:
+    return name.casefold() in {p.casefold() for p in pool}
+
+
+async def _cascade_head_rename(db: AsyncSession, project_id: str, old: str, new: str) -> None:
+    """Rewrite every stored copy of a head name across the project."""
+    from sqlalchemy import update as sa_update
+    from app.models.budget_line import BudgetLine
+    from app.models.total_movie_budget_line import TotalMovieBudgetLine
+    from app.models.movie_budget import MovieBudgetRow, MovieBudgetSection
+
+    for model in (Entry, BudgetLine, TotalMovieBudgetLine):
+        await db.execute(
+            sa_update(model)
+            .where(model.project_id == project_id)
+            .where(model.head_of_expense == old)
+            .values(head_of_expense=new)
+        )
+    section_ids = select(MovieBudgetSection.id).where(
+        MovieBudgetSection.project_id == project_id
+    )
+    await db.execute(
+        sa_update(MovieBudgetRow)
+        .where(MovieBudgetRow.section_id.in_(section_ids))
+        .where(MovieBudgetRow.head_of_expense == old)
+        .values(head_of_expense=new)
+    )
+    # Display strings derived from the head name (Summary rows, block headers,
+    # block totals).
+    for old_desc, new_desc in (
+        (old.upper(), new.upper()),
+        (old, new),
+        (f"Total ({old})", f"Total ({new})"),
+    ):
+        await db.execute(
+            sa_update(MovieBudgetRow)
+            .where(MovieBudgetRow.section_id.in_(section_ids))
+            .where(MovieBudgetRow.head_of_expense == new)
+            .where(MovieBudgetRow.description == old_desc)
+            .values(description=new_desc)
+        )
+    await db.execute(
+        sa_update(MovieBudgetSection)
+        .where(MovieBudgetSection.project_id == project_id)
+        .where(MovieBudgetSection.taxonomy_head == old)
+        .values(taxonomy_head=new)
+    )
+
+
+async def _cascade_subhead_rename(
+    db: AsyncSession, project_id: str, head: str, old: str, new: str,
+) -> None:
+    from sqlalchemy import update as sa_update
+    from app.models.budget_line import BudgetLine
+    from app.models.total_movie_budget_line import TotalMovieBudgetLine
+    from app.models.movie_budget import MovieBudgetRow, MovieBudgetSection
+
+    for model in (Entry, BudgetLine, TotalMovieBudgetLine):
+        await db.execute(
+            sa_update(model)
+            .where(model.project_id == project_id)
+            .where(model.head_of_expense == head)
+            .where(model.sub_head_of_expense == old)
+            .values(sub_head_of_expense=new)
+        )
+    section_ids = select(MovieBudgetSection.id).where(
+        MovieBudgetSection.project_id == project_id
+    )
+    await db.execute(
+        sa_update(MovieBudgetRow)
+        .where(MovieBudgetRow.section_id.in_(section_ids))
+        .where(MovieBudgetRow.head_of_expense == head)
+        .where(MovieBudgetRow.sub_head_of_expense == old)
+        .values(sub_head_of_expense=new)
+    )
+    await db.execute(
+        sa_update(MovieBudgetRow)
+        .where(MovieBudgetRow.section_id.in_(section_ids))
+        .where(MovieBudgetRow.head_of_expense == head)
+        .where(MovieBudgetRow.sub_head_of_expense == new)
+        .where(MovieBudgetRow.description == old)
+        .values(description=new)
+    )
+
+
+async def _taxonomy_usage_counts(
+    db: AsyncSession, project_id: str, head: str, sub: str | None,
+) -> dict[str, int]:
+    """How many live entries / budget lines / TMB lines reference this entry."""
+    from app.models.budget_line import BudgetLine
+    from app.models.total_movie_budget_line import TotalMovieBudgetLine
+
+    counts: dict[str, int] = {}
+    for label, model in (
+        ("entries", Entry),
+        ("vendors/inventory", BudgetLine),
+        ("total movie budget lines", TotalMovieBudgetLine),
+    ):
+        stmt = (
+            select(func.count(model.id))
+            .where(model.project_id == project_id)
+            .where(model.deleted_at.is_(None))
+            .where(model.head_of_expense == head)
+        )
+        if sub is not None:
+            stmt = stmt.where(model.sub_head_of_expense == sub)
+        n = (await db.execute(stmt)).scalar() or 0
+        if n:
+            counts[label] = int(n)
+    return counts
+
+
+@router.post("/{project_id}/custom-taxonomy/rename", response_model=CustomTaxonomyOut)
+async def rename_custom_taxonomy_entry(
+    project_id: str,
+    body: TaxonomyRenameRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_roles(*_TAXONOMY_EDIT_ROLES)),
+    x_client_id: str | None = Header(default=None, alias="X-Client-Id"),
+):
+    """Rename a CUSTOM head or sub-head and cascade the new name into every
+    stored copy (entries, vendor/inventory lines, Total Movie Budget, Movie
+    Budget workbook). Static taxonomy names cannot be renamed."""
+    from app.services.taxonomy_service import merged_heads, merged_subheads
+
+    await assert_project_access(db, current_user, project_id)
+    project = await _load_project_or_404(db, project_id)
+    tax = dict(project.custom_taxonomy or {})
+    heads: list[str] = list(tax.get("heads", []) or [])
+    subheads: dict[str, list[str]] = dict(tax.get("subheads", {}) or {})
+
+    old, new = body.old.strip(), body.new.strip()
+    if not old or not new:
+        raise HTTPException(status_code=400, detail="Both old and new names are required")
+
+    if body.kind == "head":
+        if old not in heads:
+            raise HTTPException(
+                status_code=422,
+                detail="Only custom heads can be renamed — static taxonomy is fixed.",
+            )
+        if _ci_in(new, [h for h in merged_heads(tax) if h != old]):
+            raise HTTPException(status_code=409, detail=f"A head named '{new}' already exists")
+        tax["heads"] = [new if h == old else h for h in heads]
+        for key in ("head_phases", "head_groups"):
+            mapping = dict(tax.get(key, {}) or {})
+            if old in mapping:
+                mapping[new] = mapping.pop(old)
+                tax[key] = mapping
+        if old in subheads:
+            subheads[new] = subheads.pop(old)
+            tax["subheads"] = subheads
+        await _cascade_head_rename(db, project_id, old, new)
+        action = f"Taxonomy: renamed head '{old}' → '{new}'"
+    elif body.kind == "subhead":
+        head = (body.head or "").strip()
+        if not head:
+            raise HTTPException(status_code=400, detail="head is required for a sub-head rename")
+        if old not in (subheads.get(head, []) or []):
+            raise HTTPException(
+                status_code=422,
+                detail="Only custom sub-heads can be renamed — static taxonomy is fixed.",
+            )
+        if _ci_in(new, [s for s in merged_subheads(tax, head) if s != old]):
+            raise HTTPException(
+                status_code=409, detail=f"'{head}' already has a sub-head named '{new}'",
+            )
+        subheads[head] = [new if s == old else s for s in subheads[head]]
+        tax["subheads"] = subheads
+        await _cascade_subhead_rename(db, project_id, head, old, new)
+        action = f"Taxonomy: renamed sub-head '{old}' → '{new}' under '{head}'"
+    else:
+        raise HTTPException(status_code=400, detail="kind must be 'head' or 'subhead'")
+
+    project.custom_taxonomy = tax
+    flag_modified(project, "custom_taxonomy")
+    from app.models.audit_log import AuditLog
+    db.add(AuditLog(entry_id=None, user_id=current_user.id, action=action))
+    await db.commit()
+
+    await RealtimeBus.publish(
+        f"project:{project_id}:taxonomy",
+        {"type": "updated", "client_id": x_client_id, "row": tax},
+    )
+    return CustomTaxonomyOut(**{
+        "heads": tax.get("heads", []), "subheads": tax.get("subheads", {}),
+        "head_phases": tax.get("head_phases", {}), "head_groups": tax.get("head_groups", {}),
+    })
+
+
+@router.post("/{project_id}/custom-taxonomy/delete", response_model=CustomTaxonomyOut)
+async def delete_custom_taxonomy_entry(
+    project_id: str,
+    body: TaxonomyDeleteRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_roles(*_TAXONOMY_EDIT_ROLES)),
+    x_client_id: str | None = Header(default=None, alias="X-Client-Id"),
+):
+    """Delete a CUSTOM head or sub-head. Refused with 409 while any entry,
+    vendor/inventory line or Total Movie Budget line still references it.
+    Matching Movie Budget workbook rows are soft-deleted."""
+    from datetime import datetime
+    from sqlalchemy import update as sa_update
+    from app.models.movie_budget import MovieBudgetRow, MovieBudgetSection
+
+    await assert_project_access(db, current_user, project_id)
+    project = await _load_project_or_404(db, project_id)
+    tax = dict(project.custom_taxonomy or {})
+    heads: list[str] = list(tax.get("heads", []) or [])
+    subheads: dict[str, list[str]] = dict(tax.get("subheads", {}) or {})
+
+    name = body.name.strip()
+    section_ids = select(MovieBudgetSection.id).where(
+        MovieBudgetSection.project_id == project_id
+    )
+
+    if body.kind == "head":
+        if name not in heads:
+            raise HTTPException(
+                status_code=422,
+                detail="Only custom heads can be deleted — static taxonomy is fixed.",
+            )
+        used = await _taxonomy_usage_counts(db, project_id, name, None)
+        if used:
+            detail = ", ".join(f"{n} {label}" for label, n in used.items())
+            raise HTTPException(
+                status_code=409,
+                detail=f"'{name}' is still in use ({detail}). Reclassify those rows first.",
+            )
+        tax["heads"] = [h for h in heads if h != name]
+        for key in ("head_phases", "head_groups"):
+            mapping = dict(tax.get(key, {}) or {})
+            mapping.pop(name, None)
+            tax[key] = mapping
+        subheads.pop(name, None)
+        tax["subheads"] = subheads
+        await db.execute(
+            sa_update(MovieBudgetRow)
+            .where(MovieBudgetRow.section_id.in_(section_ids))
+            .where(MovieBudgetRow.head_of_expense == name)
+            .where(MovieBudgetRow.deleted_at.is_(None))
+            .values(deleted_at=datetime.utcnow())
+        )
+        action = f"Taxonomy: deleted head '{name}'"
+    elif body.kind == "subhead":
+        head = (body.head or "").strip()
+        if not head:
+            raise HTTPException(status_code=400, detail="head is required for a sub-head delete")
+        if name not in (subheads.get(head, []) or []):
+            raise HTTPException(
+                status_code=422,
+                detail="Only custom sub-heads can be deleted — static taxonomy is fixed.",
+            )
+        used = await _taxonomy_usage_counts(db, project_id, head, name)
+        if used:
+            detail = ", ".join(f"{n} {label}" for label, n in used.items())
+            raise HTTPException(
+                status_code=409,
+                detail=f"'{name}' is still in use ({detail}). Reclassify those rows first.",
+            )
+        subheads[head] = [s for s in subheads[head] if s != name]
+        if not subheads[head]:
+            subheads.pop(head)
+        tax["subheads"] = subheads
+        await db.execute(
+            sa_update(MovieBudgetRow)
+            .where(MovieBudgetRow.section_id.in_(section_ids))
+            .where(MovieBudgetRow.head_of_expense == head)
+            .where(MovieBudgetRow.sub_head_of_expense == name)
+            .where(MovieBudgetRow.deleted_at.is_(None))
+            .values(deleted_at=datetime.utcnow())
+        )
+        action = f"Taxonomy: deleted sub-head '{name}' under '{head}'"
+    else:
+        raise HTTPException(status_code=400, detail="kind must be 'head' or 'subhead'")
+
+    project.custom_taxonomy = tax
+    flag_modified(project, "custom_taxonomy")
+    from app.models.audit_log import AuditLog
+    db.add(AuditLog(entry_id=None, user_id=current_user.id, action=action))
+    await db.commit()
+
+    await RealtimeBus.publish(
+        f"project:{project_id}:taxonomy",
+        {"type": "updated", "client_id": x_client_id, "row": tax},
+    )
+    return CustomTaxonomyOut(**{
+        "heads": tax.get("heads", []), "subheads": tax.get("subheads", {}),
+        "head_phases": tax.get("head_phases", {}), "head_groups": tax.get("head_groups", {}),
+    })
 
 
 @router.get("/{project_id}/locations", response_model=list[dict])

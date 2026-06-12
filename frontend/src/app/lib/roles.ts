@@ -8,24 +8,23 @@
  * (lowercase strings).
  */
 
-/** Create / rename / delete schedules and edit shoot days. */
+/** Create / rename / delete schedules and edit shoot days. Producer is
+ * read-only (no daily-budget routes exist for that role). */
 export const SCHEDULE_EDIT_ROLES: ReadonlySet<string> = new Set([
-  "admin", "producer", "accounts_team", "accountant",
+  "admin", "accounts_team", "accountant",
 ]);
 
-/** Edit Estimated Budget rows. Cashier joins per spec §14. */
+/** Edit Estimated Budget rows. */
 export const ESTIMATED_EDIT_ROLES: ReadonlySet<string> = new Set([
-  "admin", "producer", "accounts_team",
-  "accountant",
+  "admin", "accounts_team", "accountant",
 ]);
 
 /** Edit Daily Budget Sheet rows + Day Details. */
 export const SHEET_EDIT_ROLES: ReadonlySet<string> = new Set([
-  "admin", "producer", "accounts_team",
-  "accountant",
+  "admin", "accounts_team", "accountant",
 ]);
 
 /** Override locked / submitted daily rows with a recorded reason. */
 export const CORRECTION_ROLES: ReadonlySet<string> = new Set([
-  "admin", "producer", "accountant",
+  "admin", "accounts_team", "accountant",
 ]);

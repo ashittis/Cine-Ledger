@@ -5,6 +5,7 @@ import { useParams } from "next/navigation";
 import { api } from "@/app/lib/api";
 import { useAuth } from "@/app/context/AuthContext";
 import { useProjectTaxonomy } from "@/app/hooks/useProjectTaxonomy";
+import { getGroupForHead } from "@/app/lib/expenseTaxonomy";
 import { useAutoSave } from "@/app/hooks/useAutoSave";
 import { useConfirm } from "@/app/context/ConfirmDialog";
 import { ProjectWorkspaceHeader } from "@/app/components/shared/ProjectWorkspaceHeader";
@@ -52,6 +53,7 @@ interface VendorRow {
   _key: number;
   id?: string;
   code: string;
+  expense_group: string;
   head_of_expense: string;
   sub_head_of_expense: string;
   particular_name: string;   // = vendor name
@@ -75,6 +77,7 @@ const fromLine = (l: BudgetLineApi): VendorRow => ({
   _key: _seq++,
   id: l.id,
   code: l.code || "",
+  expense_group: getGroupForHead(l.head_of_expense),
   head_of_expense: l.head_of_expense,
   sub_head_of_expense: l.sub_head_of_expense,
   particular_name: l.particular_name,
@@ -95,7 +98,7 @@ const fromLine = (l: BudgetLineApi): VendorRow => ({
 const blankRow = (): VendorRow => ({
   _key: _seq++,
   code: "",
-  head_of_expense: "", sub_head_of_expense: "", particular_name: "",
+  expense_group: "", head_of_expense: "", sub_head_of_expense: "", particular_name: "",
   budgeted_amount: null,
   bank_account_name: "", bank_account_number: "", ifsc_code: "",
   pan_number: "", gst_number: "", pan_aadhar_link_status: "",
@@ -230,11 +233,11 @@ export function VendorRegistrationPage() {
 
   const onCellChange = useCallback((rowKey: number | string, field: string, value: unknown) => {
     const key = typeof rowKey === "number" ? rowKey : Number(rowKey);
-    patchRow(key, (r) =>
-      field === "head_of_expense" && value !== r.head_of_expense
-        ? { ...r, head_of_expense: String(value ?? ""), sub_head_of_expense: "" }
-        : ({ ...r, [field]: value } as VendorRow),
-    );
+    patchRow(key, (r) => {
+      if (field === "expense_group") return { ...r, expense_group: String(value ?? ""), head_of_expense: "", sub_head_of_expense: "" };
+      if (field === "head_of_expense" && value !== r.head_of_expense) return { ...r, head_of_expense: String(value ?? ""), sub_head_of_expense: "", expense_group: getGroupForHead(String(value ?? "")) };
+      return { ...r, [field]: value } as VendorRow;
+    });
     // Local edit only — mark dirty; persists on "Save all".
     dirty.current.add(key);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -388,11 +391,18 @@ export function VendorRegistrationPage() {
       cellClass: "font-mono text-[12px] text-muted-foreground" },
     { key: "particular_name", header: "Vendor Name", type: "text", width: 220,
       placeholder: "Vendor name…", cellClass: "font-semibold" },
+    { key: "expense_group", header: "Group", type: "select", width: 220,
+      placeholder: "Select group…", options: () => taxonomy.groups,
+      renderEdit: (_row, value, onChange) => (
+        <TaxonomyDropdown bare value={typeof value === "string" ? value : ""}
+          options={taxonomy.groups} onChange={(next) => onChange(next)}
+          placeholder="Select group…" />
+      ) },
     { key: "head_of_expense", header: "Head of Expenses", type: "select", width: 200,
-      placeholder: "Select head…", options: () => taxonomy.heads,
+      placeholder: "Select head…", options: (r) => r.expense_group ? taxonomy.getHeadsForGroup(r.expense_group) : taxonomy.heads,
       renderEdit: (row, value, onChange) => (
         <TaxonomyDropdown bare value={typeof value === "string" ? value : ""}
-          options={taxonomy.heads} onChange={(next) => onChange(next)}
+          options={row.expense_group ? taxonomy.getHeadsForGroup(row.expense_group) : taxonomy.heads} onChange={(next) => onChange(next)}
           onAdd={async (name, phase) => { await taxonomy.addHead(name, phase); }}
           placeholder="Select head…" addLabel="head of expense" requirePhaseOnAdd />
       ) },
@@ -499,7 +509,7 @@ export function VendorRegistrationPage() {
               rowKey={(r) => r._key}
               onCellChange={onCellChange}
               readOnly={!canEdit}
-              storageKey="vendor-registration-new-v4"
+              storageKey="vendor-registration-new-v5"
             />
           </div>
         </TabsContent>
@@ -522,7 +532,7 @@ export function VendorRegistrationPage() {
               rowKey={(r) => r._key}
               onCellChange={onCellChange}
               readOnly={!canEdit}
-              storageKey="vendor-registration-v5"
+              storageKey="vendor-registration-v6"
             />
           )}
         </TabsContent>
