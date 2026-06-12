@@ -166,11 +166,14 @@ async def _batch_project_stats(db: AsyncSession, projects: list) -> dict:
 
 
 # Roles that see every project (vs. only projects they're assigned to). The
-# approval-chain reviewers (Audit / Finance Controller / CEO / EP) review PRs
+# company-wide chain reviewers (Audit / Finance Controller / CEO) review PRs
 # project-by-project across the whole company, so they get the full list.
+# Executive Producer is PER-PROJECT (each movie has its own EP) — showing
+# them every project let them wander into projects where every surface is
+# empty/403 while their actual PRs sat on the project they're assigned to.
 _ALL_PROJECTS_ROLES = [
     Role.ADMIN, Role.PRODUCER, Role.ACCOUNTS_TEAM,
-    Role.AUDIT, Role.FINANCE_CONTROLLER, Role.CEO, Role.EXECUTIVE_PRODUCER,
+    Role.AUDIT, Role.FINANCE_CONTROLLER, Role.CEO,
 ]
 
 

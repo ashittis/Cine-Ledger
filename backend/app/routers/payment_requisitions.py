@@ -77,6 +77,34 @@ async def _recipients_for_step_role(
     return await _get_users_by_role(db, role)
 
 
+_ROLE_LABELS = {
+    Role.ACCOUNTANT: "Accountant",
+    Role.EXECUTIVE_PRODUCER: "Executive Producer",
+}
+
+
+async def _assert_chain_roles_staffed(
+    db: AsyncSession, project_id: str, roles: list[Role],
+) -> None:
+    """Refuse to raise a PR whose chain contains a PER-PROJECT role with no
+    user of that role assigned to the project — the PR would reach that step
+    and stall forever with nobody able to act (or even see it)."""
+    for role in roles:
+        if role not in PER_PROJECT_ROLES:
+            continue
+        users = await _get_users_by_role_for_project(db, role, project_id)
+        if not users:
+            label = _ROLE_LABELS.get(role, role.value)
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"No {label} is assigned to this project, so the PR would "
+                    f"stall at their approval step. Ask the admin to assign "
+                    f"one to this project first."
+                ),
+            )
+
+
 def _line_item_to_out(e: Entry) -> PRLineItemOut:
     return PRLineItemOut(
         id=e.id,
@@ -591,6 +619,9 @@ async def raise_pr(
                 current_user.role,
                 body.approver_roles if body else None,
             )
+        # Per-project chain steps (Accountant / EP) need someone actually
+        # assigned to this project — otherwise the PR stalls at that step.
+        await _assert_chain_roles_staffed(db, pr.project_id, cleaned_chain)
         await pr_chain.create_chain(db, pr, current_user, cleaned_chain)
         chain_summary = (
             ", ".join(r.value for r in cleaned_chain) if cleaned_chain else "no approvers (auto-approve)"
@@ -645,11 +676,13 @@ async def approve_pr(
     x_client_id: str | None = Header(default=None, alias="X-Client-Id"),
 ):
     """Approve the current step. Only the current step's role can call this;
-    a 403 fires otherwise. Last step → PR transitions to APPROVED + Account's
-    Team gets notified (ready for /mark-paid)."""
+    a 403 fires otherwise. Per-project roles (Accountant / EP) must also be
+    assigned to the PR's project. Last step → PR transitions to APPROVED +
+    Account's Team gets notified (ready for /mark-paid)."""
     pr = await pr_chain.lock_pr_for_action(db, pr_id)
     if not pr:
         raise HTTPException(status_code=404, detail="PR not found")
+    await assert_project_access(db, current_user, pr.project_id)
     if pr.status != PRStatus.IN_APPROVAL:
         raise HTTPException(status_code=400, detail="PR is not in approval")
 
@@ -726,10 +759,12 @@ async def return_pr(
     x_client_id: str | None = Header(default=None, alias="X-Client-Id"),
 ):
     """Return the PR to the preparer with a reason. Available to whichever
-    role currently holds the chain. PR → RETURNED; preparer notified."""
+    role currently holds the chain (per-project roles must be assigned to
+    the PR's project). PR → RETURNED; preparer notified."""
     pr = await pr_chain.lock_pr_for_action(db, pr_id)
     if not pr:
         raise HTTPException(status_code=404, detail="PR not found")
+    await assert_project_access(db, current_user, pr.project_id)
     if pr.status != PRStatus.IN_APPROVAL:
         raise HTTPException(status_code=400, detail="PR is not in approval")
 
