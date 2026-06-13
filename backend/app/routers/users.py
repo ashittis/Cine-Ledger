@@ -34,6 +34,7 @@ async def _user_to_out(db: AsyncSession, user: User) -> UserOut:
         role=user.role, is_active=user.is_active,
         invite_status=user.invite_status,
         created_at=user.created_at, project_ids=project_ids,
+        whatsapp_number=user.whatsapp_number,
     )
 
 
@@ -115,6 +116,9 @@ async def update_user(
         user.role = body.role
     if body.is_active is not None:
         user.is_active = body.is_active
+    if body.whatsapp_number is not None:
+        from app.services.whatsapp_service import _normalize_phone
+        user.whatsapp_number = _normalize_phone(body.whatsapp_number)
 
     if body.project_ids is not None:
         await db.execute(delete(ProjectAssignment).where(ProjectAssignment.user_id == user_id))
