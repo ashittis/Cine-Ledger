@@ -877,6 +877,40 @@ async def recall_pr(
     return _pr_to_out(full)
 
 
+async def _notify_vendors_whatsapp(pr: "PaymentRequisition") -> None:
+    """Fire-and-forget: send payment confirmation to each unique vendor in a PAID PR."""
+    from collections import defaultdict
+    from decimal import Decimal
+    from app.services.whatsapp_service import send_text_message, _normalize_phone
+
+    if not pr.line_items:
+        return
+
+    vendor_totals: dict[str, dict] = defaultdict(lambda: {
+        "vendor_name": "", "net_payable": Decimal(0), "pending_amount": Decimal(0),
+    })
+    for item in pr.line_items:
+        phone = _normalize_phone(item.contact_number or "")
+        if not phone:
+            continue
+        vendor_totals[phone]["vendor_name"] = item.vendor_name
+        vendor_totals[phone]["net_payable"] += item.net_payable
+        vendor_totals[phone]["pending_amount"] += Decimal(str(item.pending_amount or 0))
+
+    paid_date = pr.paid_at.strftime("%d %b %Y") if pr.paid_at else "today"
+    for phone, data in vendor_totals.items():
+        msg = (
+            f"Dear {data['vendor_name']}, payment of "
+            f"Rs.{data['net_payable']:,.2f} has been released for "
+            f"PR-{pr.pr_no} on {paid_date}. "
+            f"Remaining pending: Rs.{data['pending_amount']:,.2f}."
+        )
+        try:
+            await send_text_message(phone, msg)
+        except Exception as e:
+            print(f"[WhatsApp] vendor notify failed for {phone}: {e}")
+
+
 @router.post("/payment-requisitions/{pr_id}/mark-paid", response_model=PaymentRequisitionOut)
 async def mark_paid(
     pr_id: str, body: PRMarkPaidRequest,
@@ -919,6 +953,14 @@ async def mark_paid(
     await db.commit()
     full = await _load_pr_full(db, pr.id)
     await _publish_pr(full, "updated", x_client_id)
+
+    # Notify each vendor via WhatsApp (fire-and-forget; errors never affect the response).
+    try:
+        import asyncio
+        asyncio.create_task(_notify_vendors_whatsapp(full))
+    except Exception as _wa_err:
+        print(f"[WhatsApp] mark-paid notify task creation failed: {_wa_err}")
+
     return _pr_to_out(full)
 
 

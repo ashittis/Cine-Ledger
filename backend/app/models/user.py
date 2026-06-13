@@ -55,6 +55,7 @@ class User(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
     # Soft-delete: users are deactivated/retired, never physically removed (preserves authorship of entries/audit).
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, default=None, index=True)
+    whatsapp_number: Mapped[str | None] = mapped_column(String(20), nullable=True, default=None)
 
     project_assignments: Mapped[list["ProjectAssignment"]] = relationship("ProjectAssignment", back_populates="user", cascade="all, delete-orphan")
     entries_logged: Mapped[list["Entry"]] = relationship("Entry", foreign_keys="Entry.created_by_id", back_populates="created_by")
