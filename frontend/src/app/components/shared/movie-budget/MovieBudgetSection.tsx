@@ -72,6 +72,7 @@ export interface MBSection {
   display_name: string;
   tab_label?: string | null;
   taxonomy_head?: string | null;
+  location?: string | null;
   tab_order: number;
   section_order: number;
   column_config: MBColumnDef[];
@@ -149,6 +150,11 @@ interface Props {
   estimateByHead?: Record<string, number>;
   spentByHead?: Record<string, number>;
   spentByHeadSub?: Record<string, Record<string, number>>;
+  /** v2 — location-scoped spend (head → sub → location → released base).
+   *  Passed only for LOCATION_BLOCK sections so the block's SPENT reflects
+   *  just its own location, not the consolidated head+sub total. */
+  locationSpent?: Record<string, Record<string, Record<string, number>>>;
+  locationName?: string;
   /** v2 — project taxonomy hook result; enables taxonomy-aware add row/block. */
   taxonomy?: UseProjectTaxonomy;
   /** v2 — the taxonomy group of this tab (add-block creates heads under it). */
@@ -161,9 +167,31 @@ interface Props {
 export function MovieBudgetSection({
   section, readOnly, onSave, onColumnConfigChange,
   onDuplicateRow, onDeleteRow, onReorderRows, pushUndo,
-  estimateByHead, spentByHead, spentByHeadSub, taxonomy, groupName,
+  estimateByHead, spentByHead, spentByHeadSub, locationSpent, locationName,
+  taxonomy, groupName,
   onRenameSection, onDeleteSection,
 }: Props) {
+  // Resolve a DATA row's SPENT — location-scoped for location blocks, else the
+  // consolidated head→sub total.
+  const subSpentFor = (head: string | null, sub: string | null): number => {
+    if (!head) return 0;
+    if (locationName !== undefined && locationSpent) {
+      return Number(locationSpent[head]?.[sub ?? ""]?.[locationName] ?? 0) || 0;
+    }
+    return Number(spentByHeadSub?.[head]?.[sub ?? ""] ?? 0) || 0;
+  };
+  // A head's total SPENT — location-scoped (Σ over this location's subs) for
+  // location blocks, else the consolidated head total.
+  const headSpentFor = (head: string | null): number => {
+    if (!head) return 0;
+    if (locationName !== undefined && locationSpent) {
+      const subs = locationSpent[head] ?? {};
+      let sum = 0;
+      for (const sub of Object.keys(subs)) sum += Number(subs[sub]?.[locationName] ?? 0) || 0;
+      return sum;
+    }
+    return Number(spentByHead?.[head] ?? 0) || 0;
+  };
   const [rows, setRows] = useState<MBRow[]>(() => toLocalRows(section.rows));
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
@@ -276,10 +304,10 @@ export function MovieBudgetSection({
             cellClass: "bg-amber-50/40 text-right font-mono tabular-nums",
             compute: (r) => {
               if (r.row_type === "DATA" && r.head_of_expense) {
-                return Number(spentByHeadSub?.[r.head_of_expense]?.[r.sub_head_of_expense ?? ""] ?? 0) || 0;
+                return subSpentFor(r.head_of_expense, r.sub_head_of_expense);
               }
               if (r.row_type === "TOTAL" && r.head_of_expense) {
-                return Number(spentByHead?.[r.head_of_expense] ?? 0) || 0;
+                return headSpentFor(r.head_of_expense);
               }
               return null;
             },
@@ -295,13 +323,13 @@ export function MovieBudgetSection({
             compute: (r) => {
               if (r.row_type === "DATA" && r.head_of_expense) {
                 const amt = num(r.no_of_units) * num(r.qty_per_units) * num(r.rate);
-                const spent = Number(spentByHeadSub?.[r.head_of_expense]?.[r.sub_head_of_expense ?? ""] ?? 0) || 0;
+                const spent = subSpentFor(r.head_of_expense, r.sub_head_of_expense);
                 if (amt === 0 && spent === 0) return null;
                 return amt - spent;
               }
               if (r.row_type === "TOTAL" && r.head_of_expense) {
                 const amt = r.group_id ? (liveGroupTotals.get(r.group_id) ?? 0) : 0;
-                const spent = Number(spentByHead?.[r.head_of_expense] ?? 0) || 0;
+                const spent = headSpentFor(r.head_of_expense);
                 if (amt === 0 && spent === 0) return null;
                 return amt - spent;
               }
@@ -449,7 +477,7 @@ export function MovieBudgetSection({
     }
     return dataCols;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visibleCols, readOnly, groups, summaryComputed, liveGroupTotals, spentByHead, spentByHeadSub]);
+  }, [visibleCols, readOnly, groups, summaryComputed, liveGroupTotals, spentByHead, spentByHeadSub, locationSpent, locationName]);
 
   // Cell change handler.
   const onCellChange = useCallback(

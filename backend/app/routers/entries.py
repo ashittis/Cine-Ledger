@@ -48,7 +48,7 @@ async def _assert_pr_allows_line_item_edit(db: AsyncSession, entry: Entry) -> No
         return
     if pr.status in (PRStatus.DRAFT, PRStatus.RETURNED):
         return
-    if pr.status == PRStatus.PAID:
+    if pr.status in (PRStatus.PAID, PRStatus.PARTIALLY_PAID):
         raise HTTPException(
             status_code=400,
             detail=f"Entry is locked: PR-{pr.pr_no} has been paid and its line items are immutable.",
@@ -97,6 +97,7 @@ def _entry_to_out(entry: Entry) -> EntryOut:
         department=entry.department,
         head_of_expense=entry.head_of_expense,
         sub_head_of_expense=entry.sub_head_of_expense,
+        location=entry.location,
         particular_name=entry.particular_name,
         budget_line_id=entry.budget_line_id,
         budget_allocated=entry.budget_allocated,

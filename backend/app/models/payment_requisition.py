@@ -64,12 +64,14 @@ class PRStatus(str, PyEnum):
         DRAFT       — preparer is still composing; nothing pending.
         IN_APPROVAL — chain is in flight; one step is the current PENDING step.
         APPROVED    — all steps APPROVED; ready for Account's Team to mark paid.
+        PARTIALLY_PAID — some (not all) vendor lines released; stays in inbox.
         PAID        — payment recorded; line items are now immutable.
         RETURNED    — any step returned with a reason; back with the preparer.
     """
     DRAFT = "draft"
     IN_APPROVAL = "in_approval"
     APPROVED = "approved"
+    PARTIALLY_PAID = "partially_paid"
     PAID = "paid"
     RETURNED = "returned"
 
@@ -153,4 +155,10 @@ class PaymentRequisition(Base):
         "Entry",
         back_populates="payment_requisition",
         foreign_keys="Entry.payment_req_id",
+    )
+    releases: Mapped[list["PaymentRelease"]] = relationship(
+        "PaymentRelease",
+        back_populates="pr",
+        cascade="all, delete-orphan",
+        order_by="PaymentRelease.released_at",
     )

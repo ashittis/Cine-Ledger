@@ -71,6 +71,10 @@ class MovieBudgetSection(Base):
     # Set on LOCATION_BLOCK sections: the taxonomy head this block budgets,
     # so an emptied block still knows its head.
     taxonomy_head: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    # The location this section is scoped to (single-head blocks = display_name;
+    # multi-head location tabs = the typed name). Null on base un-located tabs.
+    # Spend is matched against entries' location by this value.
+    location: Mapped[str | None] = mapped_column(String(120), nullable=True)
     # Seeder structure version — workbooks below the current version are
     # wiped and reseeded on next access (see ensure_workbook_seeded).
     seed_version: Mapped[int] = mapped_column(Integer, default=1, server_default="1", nullable=False)

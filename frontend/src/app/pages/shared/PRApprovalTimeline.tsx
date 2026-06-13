@@ -20,7 +20,7 @@ interface Props {
   steps: PRApprovalStep[];
   /** When the PR is in IN_APPROVAL, highlight the current step. */
   currentStepRole?: Role | null;
-  prStatus: "draft" | "in_approval" | "approved" | "paid" | "returned";
+  prStatus: "draft" | "in_approval" | "approved" | "partially_paid" | "paid" | "returned";
 }
 
 function fmtTime(iso: string | null | undefined): string {

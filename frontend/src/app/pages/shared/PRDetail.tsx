@@ -31,12 +31,13 @@ import { toast } from "sonner";
 import { PRApprovalTimeline, type PRApprovalStep } from "./PRApprovalTimeline";
 import { PRReturnDialog } from "./PRReturnDialog";
 import { PRMarkPaidDialog } from "./PRMarkPaidDialog";
+import { PRReleaseDialog } from "./PRReleaseDialog";
 import { PRRecallDialog } from "./PRRecallDialog";
 import { SpreadsheetEntryGrid } from "@/app/pages/accountant/SpreadsheetEntryGrid";
 
 // String-enum values from the backend arrive lowercase (Pydantic uses
 // PyEnum.value, not name). Match those values here.
-type PRStatus = "draft" | "in_approval" | "approved" | "paid" | "returned";
+type PRStatus = "draft" | "in_approval" | "approved" | "partially_paid" | "paid" | "returned";
 type PRType = "vendor_payment" | "advance" | "fund_release" | "ho_expense";
 
 /** Human labels for the document doc_type values used on the Documents chips. */
@@ -62,6 +63,8 @@ interface PRLineItem {
   gst_amount: string;
   tds_amount: string;
   net_payable: string;
+  released_amount: string;
+  release_pending: string;
   payment_mode: string;
   documents?: { id: string; doc_type: string; file_name: string }[];
 }
@@ -111,6 +114,7 @@ export function PRDetail({ prId, backHref, backLabel = "Back" }: Props) {
   const [busy, setBusy] = useState(false);
   const [returnOpen, setReturnOpen] = useState(false);
   const [paidOpen, setPaidOpen] = useState(false);
+  const [releaseOpen, setReleaseOpen] = useState(false);
   const [recallOpen, setRecallOpen] = useState(false);
   // Document being previewed in the in-app viewer modal.
   const [viewDocId, setViewDocId] = useState<string | null>(null);
@@ -146,7 +150,16 @@ export function PRDetail({ prId, backHref, backLabel = "Back" }: Props) {
   const isCurrentStepRole = !!user && pr?.awaiting_role === user.role;
   const isATorAdmin = user?.role === "accounts_team" || user?.role === "admin";
   const canApprove = !!pr && pr.status === "in_approval" && isCurrentStepRole;
-  const canMarkPaid = !!pr && pr.status === "approved" && isATorAdmin;
+  // Vendor-payment PRs are released in installments via the release dialog;
+  // advance / fund-release / HO PRs have no line items, so they keep the
+  // simple "mark paid" flow.
+  const hasLineItems = !!pr && pr.pr_type === "vendor_payment";
+  const canRelease =
+    !!pr && (pr.status === "approved" || pr.status === "partially_paid") &&
+    isATorAdmin && hasLineItems;
+  const canMarkPaid =
+    !!pr && (pr.status === "approved" || pr.status === "partially_paid") &&
+    isATorAdmin && !hasLineItems;
   const canRaise = !!pr && isPreparer && pr.status === "draft";
   const canReraise = !!pr && isPreparer && pr.status === "returned";
 
@@ -484,11 +497,20 @@ export function PRDetail({ prId, backHref, backLabel = "Back" }: Props) {
                               </div>
                             )}
                           </TableCell>
-                          {/* Net Payable — visual anchor */}
+                          {/* Net Payable — visual anchor, with release progress */}
                           <TableCell className="py-3.5 align-top text-right border-l border-border">
                             <div className="text-[15px] font-semibold tabular-nums text-foreground">
                               {formatINR(li.net_payable)}
                             </div>
+                            {Number(li.released_amount) > 0 && Number(li.release_pending) > 0 && (
+                              <div className="text-[11px] tabular-nums mt-0.5 space-x-2">
+                                <span className="text-emerald-700">{formatINR(li.released_amount)}<span className="ml-0.5 uppercase tracking-wider text-[9.5px]"> released</span></span>
+                                <span className="text-amber-700">{formatINR(li.release_pending)}<span className="ml-0.5 uppercase tracking-wider text-[9.5px]"> pending</span></span>
+                              </div>
+                            )}
+                            {Number(li.release_pending) <= 0 && Number(li.released_amount) > 0 && (
+                              <div className="text-[10.5px] uppercase tracking-wider text-emerald-700 mt-0.5">released</div>
+                            )}
                           </TableCell>
                         </TableRow>
                       );
@@ -511,12 +533,12 @@ export function PRDetail({ prId, backHref, backLabel = "Back" }: Props) {
             </Card>
 
             {/* Action bar — sticky to bottom of main column. Uses semantic tokens. */}
-            {(canApprove || canMarkPaid || canRaise || canReraise) && (
+            {(canApprove || canMarkPaid || canRelease || canRaise || canReraise) && (
               <Card
                 className={cn(
                   "sticky bottom-4 z-20 p-5 shadow-lg border-2",
                   canApprove ? "border-warning/40 bg-warning/5" :
-                  canMarkPaid ? "border-success/40 bg-success/5" :
+                  (canMarkPaid || canRelease) ? "border-success/40 bg-success/5" :
                   "border-border",
                 )}
               >
@@ -540,6 +562,18 @@ export function PRDetail({ prId, backHref, backLabel = "Back" }: Props) {
                         <p className="text-[12.5px] text-muted-foreground mt-0.5">
                           Fully approved — Account&apos;s Team acknowledgement closes the PR
                           and locks the line items.
+                        </p>
+                      </>
+                    )}
+                    {canRelease && (
+                      <>
+                        <p className="text-[15px] font-semibold text-foreground">
+                          Release payment — PR-{pr.pr_no}
+                          {pr.status === "partially_paid" && " · partially paid"}
+                        </p>
+                        <p className="text-[12.5px] text-muted-foreground mt-0.5">
+                          Release the full amount or pay vendors in installments. The PR
+                          stays in the inbox until every line is fully released.
                         </p>
                       </>
                     )}
@@ -596,6 +630,16 @@ export function PRDetail({ prId, backHref, backLabel = "Back" }: Props) {
                         <CircleDollarSign size={18} /> Mark Paid
                       </Button>
                     )}
+                    {canRelease && (
+                      <Button
+                        size="lg"
+                        className="bg-emerald-600 hover:bg-emerald-700 text-white gap-2 px-8 shadow-sm"
+                        disabled={busy}
+                        onClick={() => setReleaseOpen(true)}
+                      >
+                        <CircleDollarSign size={18} /> Release Payment
+                      </Button>
+                    )}
                     {(canRaise || canReraise) && (
                       <Button size="lg" className="gap-2 px-6" disabled={busy} onClick={onRaise}>
                         <Send size={16} /> {canReraise ? "Re-raise" : "Raise"}
@@ -639,6 +683,23 @@ export function PRDetail({ prId, backHref, backLabel = "Back" }: Props) {
           onPaid={() => {
             setPaidOpen(false);
             router.push(backHref);
+          }}
+        />
+        <PRReleaseDialog
+          open={releaseOpen}
+          onClose={() => setReleaseOpen(false)}
+          prId={pr.id}
+          prNo={pr.pr_no}
+          lines={pr.line_items.map((li) => ({
+            id: li.id,
+            vendor_name: li.vendor_name,
+            amount_to_be_paid: li.amount_to_be_paid,
+            released_amount: li.released_amount,
+            release_pending: li.release_pending,
+          }))}
+          onReleased={() => {
+            setReleaseOpen(false);
+            void load();
           }}
         />
         <PRRecallDialog
@@ -858,6 +919,7 @@ function PRStatusBadge({ status }: { status: PRStatus }) {
     draft:       { label: "Draft",       bg: "var(--muted)",                  fg: "var(--muted-foreground)" },
     in_approval: { label: "In Approval", bg: "var(--status-pending-bg)",      fg: "var(--status-pending-text)" },
     approved:    { label: "Approved",    bg: "var(--status-approved-bg)",     fg: "var(--status-approved-text)" },
+    partially_paid: { label: "Partially Paid", bg: "var(--status-pending-bg)", fg: "var(--status-pending-text)" },
     paid:        { label: "Paid",        bg: "var(--status-released-bg)",     fg: "var(--status-released-text)" },
     returned:    { label: "Returned",    bg: "var(--status-flagged-bg)",      fg: "var(--status-flagged-text)" },
   };

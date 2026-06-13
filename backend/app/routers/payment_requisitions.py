@@ -38,13 +38,14 @@ from app.models.entry import Entry
 from app.models.audit_log import AuditLog
 from app.models.notification import Notification, NotificationType
 from app.models.payment_requisition import PaymentRequisition, PRType, PRStatus
+from app.models.payment_release import PaymentRelease
 from app.models.pr_approval_step import PRApprovalStep, PRStepStatus
 from app.models.fund_release import FundRelease, FundDirection
 from app.schemas.payment_requisition import (
     PaymentRequisitionCreate, PaymentRequisitionUpdate, PaymentRequisitionOut,
     PaymentRequisitionListItem, PRApprovalStepOut, PRLineItemOut, PRLineItemDoc,
     PRLineItemsRequest, PRReturnRequest, PRMarkPaidRequest, PRApproveRequest,
-    PRRecallRequest, PRRaiseRequest,
+    PRRecallRequest, PRRaiseRequest, PRReleaseRequest,
 )
 from app.services import pr_chain
 from app.services.realtime_bus import RealtimeBus
@@ -106,6 +107,7 @@ async def _assert_chain_roles_staffed(
 
 
 def _line_item_to_out(e: Entry) -> PRLineItemOut:
+    released = e.released_amount or Decimal(0)
     return PRLineItemOut(
         id=e.id,
         entry_number=e.entry_number,
@@ -123,6 +125,9 @@ def _line_item_to_out(e: Entry) -> PRLineItemOut:
         gst_amount=e.gst_amount,
         tds_amount=e.tds_amount,
         net_payable=e.net_payable,
+        released_amount=released,
+        # Base still to release against this line.
+        release_pending=max(Decimal(0), (e.amount_to_be_paid or Decimal(0)) - released),
         payment_mode=e.payment_mode.value,
         documents=[
             PRLineItemDoc(id=d.id, doc_type=d.doc_type.value, file_name=d.file_name)
@@ -877,6 +882,115 @@ async def recall_pr(
     return _pr_to_out(full)
 
 
+async def _apply_releases(
+    db: AsyncSession, pr: PaymentRequisition, current_user: User,
+    line_amounts: dict[str, Decimal], paid_date, mode, reference_no, note,
+) -> None:
+    """Shared core of /release and /mark-paid. Increments each line item's
+    base `released_amount` by the requested amount (validating against the
+    pending base), records a PaymentRelease ledger row, stamps released_at on
+    first release, and recomputes the PR status (PAID when every line is
+    fully released, else PARTIALLY_PAID). Caller has already locked the PR."""
+    # Load line items explicitly — lock_pr_for_action doesn't eager-load them.
+    line_item_list = list((await db.execute(
+        select(Entry)
+        .where(Entry.payment_req_id == pr.id)
+        .where(Entry.deleted_at.is_(None))
+    )).scalars().all())
+    line_items = {e.id: e for e in line_item_list}
+    when = (
+        datetime.combine(paid_date, datetime.min.time()) if paid_date else datetime.utcnow()
+    )
+    total_released = Decimal(0)
+    for entry_id, amount in line_amounts.items():
+        e = line_items.get(entry_id)
+        if e is None:
+            raise HTTPException(status_code=400, detail=f"Entry {entry_id} is not a line item of this PR")
+        already = e.released_amount or Decimal(0)
+        pending = (e.amount_to_be_paid or Decimal(0)) - already
+        if amount > pending:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"Release {amount} exceeds the pending {pending} on "
+                    f"{e.vendor_name or e.entry_number}"
+                ),
+            )
+        e.released_amount = already + amount
+        if e.released_at is None:
+            e.released_at = when
+        db.add(PaymentRelease(
+            pr_id=pr.id, entry_id=e.id, amount=amount,
+            mode=mode, reference_no=reference_no, note=note,
+            released_at=when, released_by_id=current_user.id,
+        ))
+        total_released += amount
+
+    # Recompute PR status from the line items.
+    fully = all(
+        (e.released_amount or Decimal(0)) >= (e.amount_to_be_paid or Decimal(0))
+        for e in line_item_list
+    )
+    if fully:
+        pr.status = PRStatus.PAID
+        pr.paid_at = when
+        pr.paid_by_id = current_user.id
+    else:
+        pr.status = PRStatus.PARTIALLY_PAID
+
+    verb = "PAID" if fully else "PARTIALLY PAID"
+    await _add_audit(
+        db, user_id=current_user.id, pr_id=pr.id,
+        action=(
+            f"PR-{pr.pr_no} {verb} — released {total_released}"
+            + (f": {note}" if note else "")
+        ),
+    )
+
+    recipients = [pr.prepared_by_id] + await _get_producer_ids(db)
+    if pr.pr_type == PRType.ADVANCE:
+        recipients += await _get_users_by_role_for_project(
+            db, Role.EXECUTIVE_PRODUCER, pr.project_id,
+        )
+    await _notify(
+        db, recipient_ids=recipients, actor_id=current_user.id,
+        n_type=NotificationType.PR_PAID, pr_id=pr.id,
+        message=f"PR-{pr.pr_no} {verb.lower()} — released {total_released}",
+    )
+
+
+@router.post("/payment-requisitions/{pr_id}/release", response_model=PaymentRequisitionOut)
+async def release_pr(
+    pr_id: str, body: PRReleaseRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_roles(Role.ACCOUNTS_TEAM, Role.ADMIN)),
+    x_client_id: str | None = Header(default=None, alias="X-Client-Id"),
+):
+    """Account's Team releases base amounts against the PR's vendor lines in
+    installments. PR → PARTIALLY_PAID until every line is fully released, then
+    PAID. The PR stays in the project inbox throughout."""
+    pr = await pr_chain.lock_pr_for_action(db, pr_id)
+    if not pr:
+        raise HTTPException(status_code=404, detail="PR not found")
+    await assert_project_access(db, current_user, pr.project_id)
+    if pr.status not in (PRStatus.APPROVED, PRStatus.PARTIALLY_PAID):
+        raise HTTPException(status_code=400, detail="PR must be APPROVED before releasing payment")
+
+    # Merge duplicate entry_ids defensively.
+    line_amounts: dict[str, Decimal] = {}
+    for ln in body.lines:
+        line_amounts[ln.entry_id] = line_amounts.get(ln.entry_id, Decimal(0)) + ln.amount
+
+    await _apply_releases(
+        db, pr, current_user, line_amounts,
+        body.paid_date, body.mode, body.reference_no, body.note,
+    )
+    await db.commit()
+    full = await _load_pr_full(db, pr.id)
+    await _publish_pr(full, "updated", x_client_id)
+    return _pr_to_out(full)
+
+
 @router.post("/payment-requisitions/{pr_id}/mark-paid", response_model=PaymentRequisitionOut)
 async def mark_paid(
     pr_id: str, body: PRMarkPaidRequest,
@@ -884,37 +998,57 @@ async def mark_paid(
     current_user: User = Depends(require_roles(Role.ACCOUNTS_TEAM, Role.ADMIN)),
     x_client_id: str | None = Header(default=None, alias="X-Client-Id"),
 ):
-    """Account's Team records the external bank payment. PR → PAID; line
-    items become immutable (enforced in Phase 5 on PATCH /entries)."""
+    """Release ALL remaining base on every line item in one shot — the
+    back-compat "Mark Paid" button. PR → PAID; line items become immutable."""
     pr = await pr_chain.lock_pr_for_action(db, pr_id)
     if not pr:
         raise HTTPException(status_code=404, detail="PR not found")
-    if pr.status != PRStatus.APPROVED:
+    await assert_project_access(db, current_user, pr.project_id)
+    if pr.status not in (PRStatus.APPROVED, PRStatus.PARTIALLY_PAID):
         raise HTTPException(status_code=400, detail="PR must be APPROVED before mark-paid")
 
-    pr.status = PRStatus.PAID
-    pr.paid_at = (
-        datetime.combine(body.paid_date, datetime.min.time())
-        if body.paid_date else datetime.utcnow()
-    )
-    pr.paid_by_id = current_user.id
+    entries = list((await db.execute(
+        select(Entry)
+        .where(Entry.payment_req_id == pr.id)
+        .where(Entry.deleted_at.is_(None))
+    )).scalars().all())
 
-    await _add_audit(
-        db, user_id=current_user.id, pr_id=pr.id,
-        action=f"PR-{pr.pr_no} marked PAID" + (f": {body.note}" if body.note else ""),
-    )
-
-    # Notify preparer + producers (+ EPs for ADVANCE PRs, since they were
-    # the verifier role on the chain and may want closure).
-    recipients = [pr.prepared_by_id] + await _get_producer_ids(db)
-    if pr.pr_type == PRType.ADVANCE:
-        ep_ids = await _get_users_by_role_for_project(db, Role.EXECUTIVE_PRODUCER, pr.project_id)
-        recipients += ep_ids
-    await _notify(
-        db, recipient_ids=recipients, actor_id=current_user.id,
-        n_type=NotificationType.PR_PAID, pr_id=pr.id,
-        message=f"PR-{pr.pr_no} marked PAID",
-    )
+    if entries:
+        # Vendor-payment PR: release all remaining base on every line item.
+        line_amounts: dict[str, Decimal] = {}
+        for e in entries:
+            pending = (e.amount_to_be_paid or Decimal(0)) - (e.released_amount or Decimal(0))
+            if pending > 0:
+                line_amounts[e.id] = pending
+        if not line_amounts:
+            raise HTTPException(status_code=400, detail="Nothing left to release on this PR")
+        await _apply_releases(
+            db, pr, current_user, line_amounts,
+            body.paid_date, None, None, body.note,
+        )
+    else:
+        # ADVANCE / HO_EXPENSE PRs carry no vendor line items — close them
+        # directly (the advance_amount is the figure; no per-line release).
+        pr.status = PRStatus.PAID
+        pr.paid_at = (
+            datetime.combine(body.paid_date, datetime.min.time())
+            if body.paid_date else datetime.utcnow()
+        )
+        pr.paid_by_id = current_user.id
+        await _add_audit(
+            db, user_id=current_user.id, pr_id=pr.id,
+            action=f"PR-{pr.pr_no} marked PAID" + (f": {body.note}" if body.note else ""),
+        )
+        recipients = [pr.prepared_by_id] + await _get_producer_ids(db)
+        if pr.pr_type == PRType.ADVANCE:
+            recipients += await _get_users_by_role_for_project(
+                db, Role.EXECUTIVE_PRODUCER, pr.project_id,
+            )
+        await _notify(
+            db, recipient_ids=recipients, actor_id=current_user.id,
+            n_type=NotificationType.PR_PAID, pr_id=pr.id,
+            message=f"PR-{pr.pr_no} marked PAID",
+        )
 
     await db.commit()
     full = await _load_pr_full(db, pr.id)
@@ -1070,11 +1204,17 @@ async def _fetch_inbox_prs(
             selectinload(PaymentRequisition.prepared_by),
         )
         .where(PaymentRequisition.deleted_at.is_(None))
-        .where(PaymentRequisition.status != PRStatus.PAID)
         .execution_options(populate_existing=True)
     )
     if project_id:
+        # Per-project inbox: every PR for this movie stays forever — including
+        # PAID and PARTIALLY_PAID (the user's "always stored for the whole
+        # movie" rule).
         base_q = base_q.where(PaymentRequisition.project_id == project_id)
+    else:
+        # Cross-project inbox (company-wide roles): keep it bounded — drop
+        # closed PAID PRs, but keep PARTIALLY_PAID (still has pending money).
+        base_q = base_q.where(PaymentRequisition.status != PRStatus.PAID)
 
     # DRAFT is preparer-only. Accountant sees their own drafts + every active
     # PR on accessible projects; everyone else only sees in-flight PRs.
@@ -1110,8 +1250,8 @@ def _requires_action(pr: PaymentRequisition, user: User) -> bool:
     """
     if pr.status == PRStatus.DRAFT or pr.status == PRStatus.RETURNED:
         return pr.prepared_by_id == user.id
-    if pr.status == PRStatus.APPROVED:
-        # The "acknowledgement" close-out — Account's Team marks paid.
+    if pr.status in (PRStatus.APPROVED, PRStatus.PARTIALLY_PAID):
+        # Account's Team still has money to release (full or the remainder).
         return user.role in (Role.ACCOUNTS_TEAM, Role.ADMIN)
     if pr.status == PRStatus.IN_APPROVAL:
         return _pr_awaiting_role(pr) == user.role

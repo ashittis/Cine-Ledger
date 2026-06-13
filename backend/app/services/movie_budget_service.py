@@ -26,7 +26,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from sqlalchemy import delete, func
+from sqlalchemy import delete, func, update
 
 from app.models.movie_budget import (
     MovieBudgetSection, MovieBudgetRow,
@@ -358,6 +358,7 @@ async def create_location_block(
         display_name=name,
         tab_label=host.tab_label or host.display_name,
         taxonomy_head=head,
+        location=name,
         seed_version=SEED_VERSION,
         tab_order=host.tab_order,
         section_order=host.section_order + 1,
@@ -405,6 +406,95 @@ async def create_location_block(
     ))
     await db.flush()
     return section
+
+
+async def create_location_tab(
+    db: AsyncSession, project_id: str, source_tab_key: str, location_name: str,
+) -> MovieBudgetSection:
+    """Clone a multi-head tab's full template into a NEW tab scoped to a
+    location, e.g. Shooting → "Shooting (Mumbai)". The new tab sits right after
+    the source tab; every row keeps its head/sub (so spend matches) with zeroed
+    amounts. Used for the big tabs (Pre-Prod / Shooting / Post)."""
+    name = (location_name or "").strip()
+    if not name:
+        raise HTTPException(status_code=422, detail="Location name is required")
+
+    src_sections = (await db.execute(
+        select(MovieBudgetSection)
+        .where(MovieBudgetSection.project_id == project_id)
+        .where(MovieBudgetSection.tab_key == source_tab_key)
+        .where(MovieBudgetSection.section_type == MovieBudgetSectionType.DETAIL)
+        .options(selectinload(MovieBudgetSection.rows))
+        .order_by(MovieBudgetSection.section_order)
+    )).scalars().all()
+    if not src_sections:
+        raise HTTPException(status_code=404, detail="Source tab not found or not a detail tab")
+
+    base = src_sections[0]
+    base_label = base.tab_label or base.display_name
+    new_label = f"{base_label} ({name})"
+
+    # Unique new tab_key.
+    new_key = f"{source_tab_key}__{_slug(name)}"
+    existing_keys = {r[0] for r in (await db.execute(
+        select(MovieBudgetSection.tab_key).where(MovieBudgetSection.project_id == project_id)
+    )).all()}
+    final_key = new_key
+    i = 2
+    while final_key in existing_keys:
+        final_key = f"{new_key}-{i}"
+        i += 1
+
+    # Insert adjacent: shift every later tab up by one tab_order, take base+1.
+    new_order = base.tab_order + 1
+    await db.execute(
+        update(MovieBudgetSection)
+        .where(MovieBudgetSection.project_id == project_id)
+        .where(MovieBudgetSection.tab_order >= new_order)
+        .values(tab_order=MovieBudgetSection.tab_order + 1)
+    )
+
+    new_section: MovieBudgetSection | None = None
+    for s_idx, src in enumerate(src_sections):
+        section = MovieBudgetSection(
+            id=str(uuid.uuid4()),
+            project_id=project_id,
+            tab_key=final_key,
+            section_type=MovieBudgetSectionType.DETAIL,
+            display_name=new_label if s_idx == 0 else src.display_name,
+            tab_label=new_label,
+            location=name,
+            seed_version=SEED_VERSION,
+            tab_order=new_order,
+            section_order=src.section_order,
+            column_config=list(src.column_config or []),
+        )
+        db.add(section)
+        await db.flush()
+        if new_section is None:
+            new_section = section
+
+        live = sorted(
+            [r for r in src.rows if r.deleted_at is None], key=lambda r: r.row_order,
+        )
+        id_map = {r.id: str(uuid.uuid4()) for r in live}
+        for r in live:
+            db.add(MovieBudgetRow(
+                id=id_map[r.id],
+                section_id=section.id,
+                row_order=r.row_order,
+                row_type=r.row_type,
+                group_id=id_map.get(r.group_id) if r.group_id else None,
+                acct_number=r.acct_number,
+                head_of_expense=r.head_of_expense,
+                sub_head_of_expense=r.sub_head_of_expense,
+                description=r.description,
+                unit=r.unit,
+                is_locked=r.is_locked,
+                color_class=r.color_class,
+            ))
+    await db.flush()
+    return new_section
 
 
 # ── Section CRUD (Phase 2) ───────────────────────────────────────────────

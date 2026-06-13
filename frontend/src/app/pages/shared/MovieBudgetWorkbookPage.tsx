@@ -35,7 +35,7 @@ import {
 import { ConsolidatedBlock } from "@/app/components/shared/movie-budget/ConsolidatedBlock";
 import {
   ArtistBreakdownSection,
-  type ArtistBreakdownItem,
+  type ArtistBreakdownData,
 } from "@/app/components/shared/movie-budget/ArtistBreakdownSection";
 import { AddLocationBlockDialog } from "@/app/components/shared/movie-budget/AddLocationBlockDialog";
 import { useUndoStack } from "@/app/components/shared/movie-budget/useUndoStack";
@@ -54,8 +54,13 @@ interface WorkbookOut {
   estimate_by_head: Record<string, number>;
   spent_by_head: Record<string, number>;
   spent_by_head_sub: Record<string, Record<string, number>>;
-  artist_breakdown: ArtistBreakdownItem[];
+  spent_by_head_sub_loc: Record<string, Record<string, Record<string, number>>>;
+  artist_breakdown: ArtistBreakdownData;
 }
+
+const EMPTY_BREAKDOWN: ArtistBreakdownData = {
+  groups: [], total_budgeted: 0, total_spent: 0, total_remaining: 0,
+};
 
 // Roles allowed to edit the workbook. Aligns with backend _EDIT_ROLES in
 // routers/movie_budget.py — the accounts side (Accountant + Accounts Team +
@@ -88,7 +93,8 @@ export function MovieBudgetWorkbookPage() {
   const [estimateByHead, setEstimateByHead] = useState<Record<string, number>>({});
   const [spentByHead, setSpentByHead] = useState<Record<string, number>>({});
   const [spentByHeadSub, setSpentByHeadSub] = useState<Record<string, Record<string, number>>>({});
-  const [artistBreakdown, setArtistBreakdown] = useState<ArtistBreakdownItem[]>([]);
+  const [spentByHeadSubLoc, setSpentByHeadSubLoc] = useState<Record<string, Record<string, Record<string, number>>>>({});
+  const [artistBreakdown, setArtistBreakdown] = useState<ArtistBreakdownData>(EMPTY_BREAKDOWN);
   // "Add location" dialog — opened for a specific tab.
   const [addLocationTab, setAddLocationTab] = useState<WorkbookTab | null>(null);
   // Delete-location-block confirm.
@@ -108,7 +114,8 @@ export function MovieBudgetWorkbookPage() {
       setEstimateByHead(data.estimate_by_head ?? {});
       setSpentByHead(data.spent_by_head ?? {});
       setSpentByHeadSub(data.spent_by_head_sub ?? {});
-      setArtistBreakdown(data.artist_breakdown ?? []);
+      setSpentByHeadSubLoc(data.spent_by_head_sub_loc ?? {});
+      setArtistBreakdown(data.artist_breakdown ?? EMPTY_BREAKDOWN);
       if (data.tabs.length && !data.tabs.find((t) => t.tab_key === activeTab)) {
         setActiveTab(data.tabs[0].tab_key);
       }
@@ -424,22 +431,34 @@ export function MovieBudgetWorkbookPage() {
   const handleAddLocationBlock = useCallback(
     async (locationName: string, head: string) => {
       if (!addLocationTab) return;
+      // Single-head tabs (Art / Action / Songs) add an in-tab location block.
+      // Multi-head tabs (Shooting / Pre-Prod / Post) clone the whole template
+      // into a NEW tab ("Shooting (Mumbai)") scoped to the location.
+      const multiHead = tabHeads(addLocationTab).length > 1;
       try {
-        await api.post(`/projects/${projectId}/movie-budget/sections`, {
-          display_name: locationName,
-          tab_key: addLocationTab.tab_key,
-          kind: "location_block",
-          taxonomy_head: head,
-        });
+        await api.post(`/projects/${projectId}/movie-budget/sections`, multiHead
+          ? {
+              display_name: locationName,
+              tab_key: addLocationTab.tab_key,
+              kind: "location_tab",
+            }
+          : {
+              display_name: locationName,
+              tab_key: addLocationTab.tab_key,
+              kind: "location_block",
+              taxonomy_head: head,
+            });
         await load();
-        toast.success(`Location block '${locationName}' added`);
+        toast.success(multiHead
+          ? `Location tab '${locationName}' added`
+          : `Location block '${locationName}' added`);
       } catch (err) {
-        const msg = err instanceof Error ? err.message : "Could not add location block";
+        const msg = err instanceof Error ? err.message : "Could not add location";
         toast.error(msg);
         throw err;
       }
     },
-    [projectId, addLocationTab, load],
+    [projectId, addLocationTab, load, tabHeads],
   );
 
   // ── Global Ctrl+Z for undo ───────────────────────────────────────────
@@ -645,7 +664,7 @@ export function MovieBudgetWorkbookPage() {
                     <Button
                       variant="outline" size="sm"
                       onClick={() => setAddLocationTab(t)}
-                      title="Add a location block — a fresh copy of the head's sub-head template under a typable heading"
+                      title="Add a location — small tabs add an in-tab block; big tabs (Shooting/Pre-Prod/Post) create a new location tab from the full template"
                     >
                       <MapPin size={12} /> Add location
                     </Button>
@@ -654,9 +673,14 @@ export function MovieBudgetWorkbookPage() {
 
                 {sorted.map((s) => {
                   if (s.section_type === "ARTIST_BREAKDOWN") {
-                    return <ArtistBreakdownSection key={s.id} items={artistBreakdown} />;
+                    return <ArtistBreakdownSection key={s.id} data={artistBreakdown} />;
                   }
                   const isSummary = s.section_type === "SUMMARY";
+                  const isLocationBlock = s.section_type === "LOCATION_BLOCK";
+                  // Every taxonomy section is location-aware: a located section
+                  // (block or location tab) scopes spend to its location; a base
+                  // un-located tab uses the "" key (general spend only).
+                  const isTaxonomyDetail = s.section_type === "DETAIL" || isLocationBlock;
                   return (
                     <MovieBudgetSection
                       key={s.id}
@@ -670,6 +694,8 @@ export function MovieBudgetWorkbookPage() {
                       estimateByHead={estimateByHead}
                       spentByHead={spentByHead}
                       spentByHeadSub={spentByHeadSub}
+                      locationSpent={isTaxonomyDetail ? spentByHeadSubLoc : undefined}
+                      locationName={isTaxonomyDetail ? (s.location ?? "") : undefined}
                       taxonomy={isTaxonomyTab ? taxonomy : undefined}
                       groupName={isTaxonomyTab ? tabGroup : null}
                       onRenameSection={handleRenameSection}
@@ -686,9 +712,13 @@ export function MovieBudgetWorkbookPage() {
       <NewTabDialog
         open={showNewTab}
         onClose={() => setShowNewTab(false)}
-        existingSections={tabs.flatMap((t) => t.sections).map((s) => ({
-          id: s.id, display_name: s.display_name,
-        }))}
+        existingSections={tabs
+          .map((t) => {
+            // One copy-template per tab (skip the empty Artist Breakdown).
+            const src = t.sections.find((s) => s.section_type !== "ARTIST_BREAKDOWN");
+            return src ? { id: src.id, display_name: t.display_name } : null;
+          })
+          .filter((x): x is { id: string; display_name: string } => !!x)}
         onCreate={handleCreateTab}
       />
 

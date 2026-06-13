@@ -122,9 +122,40 @@ class PRRecallRequest(BaseModel):
 
 
 class PRMarkPaidRequest(BaseModel):
-    """Body for POST /payment-requisitions/{id}/mark-paid."""
+    """Body for POST /payment-requisitions/{id}/mark-paid — releases ALL
+    remaining base on every line item in one shot (back-compat shortcut)."""
     paid_date: date | None = None
     note: str | None = None
+
+
+class PRReleaseLine(BaseModel):
+    """One line item's installment in a partial release."""
+    entry_id: str
+    amount: Decimal
+
+    @field_validator("amount")
+    @classmethod
+    def _amount_positive(cls, v: Decimal) -> Decimal:
+        if v <= 0:
+            raise ValueError("release amount must be > 0")
+        return v
+
+
+class PRReleaseRequest(BaseModel):
+    """Body for POST /payment-requisitions/{id}/release — the Accounts Team
+    releases base amounts against one or more vendor lines (installments)."""
+    lines: list[PRReleaseLine]
+    paid_date: date | None = None
+    mode: PaymentMode | None = None
+    reference_no: str | None = None
+    note: str | None = None
+
+    @field_validator("lines")
+    @classmethod
+    def _not_empty(cls, v: list[PRReleaseLine]) -> list[PRReleaseLine]:
+        if not v:
+            raise ValueError("at least one line is required")
+        return v
 
 
 class PRApproveRequest(BaseModel):
@@ -174,6 +205,9 @@ class PRLineItemOut(BaseModel):
     gst_amount: Decimal
     tds_amount: Decimal
     net_payable: Decimal
+    # Partial-release tracking — base amount released so far + what's left.
+    released_amount: Decimal = Decimal(0)
+    release_pending: Decimal = Decimal(0)
     payment_mode: str
     documents: list[PRLineItemDoc] = []
 

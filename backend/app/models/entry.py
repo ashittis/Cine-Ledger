@@ -48,6 +48,7 @@ class Entry(Base):
         Index("ix_entries_category", "category"),
         Index("ix_entries_budget_line_id", "budget_line_id"),
         Index("ix_entries_project_head_sub", "project_id", "head_of_expense", "sub_head_of_expense"),
+        Index("ix_entries_project_head_sub_loc", "project_id", "head_of_expense", "sub_head_of_expense", "location"),
         Index("ix_entries_payment_batch_id", "payment_batch_id"),
     )
 
@@ -66,6 +67,10 @@ class Entry(Base):
     head_of_expense: Mapped[str | None] = mapped_column(String(120), nullable=True)
     sub_head_of_expense: Mapped[str | None] = mapped_column(String(160), nullable=True)
     particular_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    # The location block a spend lands in — set at entry time when the head
+    # has location sheets in the Movie Budget (matches the LOCATION_BLOCK
+    # section's display_name). Null for non-located heads.
+    location: Mapped[str | None] = mapped_column(String(120), nullable=True)
     budget_line_id: Mapped[str | None] = mapped_column(
         String, ForeignKey("budget_lines.id", ondelete="SET NULL"), nullable=True
     )
@@ -117,6 +122,12 @@ class Entry(Base):
     # (production-house template column; no longer auto-derived from bill−advance).
     balance_amt_payable: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=0, nullable=False, server_default="0")
     amount_to_be_paid: Mapped[Decimal] = mapped_column(Numeric(18, 2), nullable=False)
+    # BASE amount released so far (excludes GST/TDS). Incremented by the
+    # Accounts Team via partial-release installments. Spend = Σ released_amount
+    # (see entry_math.entry_spend_amount_expr). 0 until the first release.
+    released_amount: Mapped[Decimal] = mapped_column(
+        Numeric(18, 2), default=0, nullable=False, server_default="0",
+    )
     # gst_amount is the rolled-up TOTAL of the three components below.
     # Net Payable, all aggregations, and the daily sheet read this field.
     gst_amount: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=0, nullable=False)

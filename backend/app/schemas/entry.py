@@ -49,6 +49,7 @@ class EntryCreate(BaseModel):
     payment_mode: PaymentMode
     head_of_expense: str | None = None
     sub_head_of_expense: str | None = None
+    location: str | None = None
     particular_name: str | None = None
     budget_line_id: str | None = None
     # v4 Phase 4 — advance reconciliation flag. Defaults False; only set True
@@ -132,6 +133,7 @@ class EntryUpdate(BaseModel):
     payment_mode: PaymentMode | None = None
     head_of_expense: str | None = None
     sub_head_of_expense: str | None = None
+    location: str | None = None
     particular_name: str | None = None
     budget_line_id: str | None = None
     is_advance_breakdown: bool | None = None
@@ -202,6 +204,7 @@ class EntryOut(BaseModel):
     department: str | None
     head_of_expense: str | None = None
     sub_head_of_expense: str | None = None
+    location: str | None = None
     particular_name: str | None = None
     budget_line_id: str | None = None
     budget_allocated: Decimal

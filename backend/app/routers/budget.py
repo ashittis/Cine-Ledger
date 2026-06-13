@@ -51,13 +51,12 @@ async def get_expense_taxonomy(_: User = Depends(require_roles(*Role))):
 
 
 async def _paid_map(db: AsyncSession, project_id: str) -> dict[str, Decimal]:
-    """{budget_line_id: Σ net_payable} for every non-deleted entry.
+    """{budget_line_id: Σ released base} for every non-deleted entry.
 
-    No status gate: in this workflow every saved entry counts immediately
-    against the budget — there is no Approve/Release step that admits it.
-
-    Uses entry_spend_amount_expr() for a single-sourced spend definition —
-    same number the project picker / dashboard show. Plane A only.
+    Spend = the base amount the Accounts Team has released against the entry's
+    PR line (excludes GST/TDS, partial-aware). Uses entry_spend_amount_expr()
+    for a single-sourced spend definition — same number the project picker /
+    dashboard show. Plane A only.
     """
     rows = (await db.execute(
         select(

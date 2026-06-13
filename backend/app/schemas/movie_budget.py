@@ -76,6 +76,7 @@ class MovieBudgetSectionOut(BaseModel):
     display_name: str
     tab_label: str | None = None
     taxonomy_head: str | None = None
+    location: str | None = None
     tab_order: int
     section_order: int
     column_config: list[dict[str, Any]] = Field(default_factory=list)
@@ -103,6 +104,24 @@ class ArtistBreakdownItem(BaseModel):
     remaining: Decimal = Decimal(0)
 
 
+class ArtistSubHeadGroup(BaseModel):
+    """One Main Talent sub-head (e.g. Lead Female Artist) with its combined
+    budget and the registered artists beneath it."""
+    sub_head: str
+    budgeted_amount: Decimal = Decimal(0)   # Σ vendor budgets under this sub
+    spent: Decimal = Decimal(0)             # Σ base released under this sub
+    remaining: Decimal = Decimal(0)
+    artists: list[ArtistBreakdownItem] = Field(default_factory=list)
+
+
+class ArtistBreakdownOut(BaseModel):
+    """Grouped artist breakdown: sub-head groups + a consolidated total."""
+    groups: list[ArtistSubHeadGroup] = Field(default_factory=list)
+    total_budgeted: Decimal = Decimal(0)
+    total_spent: Decimal = Decimal(0)
+    total_remaining: Decimal = Decimal(0)
+
+
 class MovieBudgetWorkbookOut(BaseModel):
     """The whole workbook for a project: tabs in display order, plus the live
     actuals maps the frontend uses to render SPENT / REMAINING / Summary
@@ -111,11 +130,17 @@ class MovieBudgetWorkbookOut(BaseModel):
     tabs: list[MovieBudgetTabOut]
     # Σ DATA-row amount per head across DETAIL + LOCATION_BLOCK sections.
     estimate_by_head: dict[str, Decimal] = Field(default_factory=dict)
-    # Σ PAID-PR entry spend per head / per (head, sub).
+    # Σ released base per head / per (head, sub).
     spent_by_head: dict[str, Decimal] = Field(default_factory=dict)
     spent_by_head_sub: dict[str, dict[str, Decimal]] = Field(default_factory=dict)
-    # Registered artists under head Main Talent (ATL tab block 2).
-    artist_breakdown: list[ArtistBreakdownItem] = Field(default_factory=list)
+    # Location-scoped: per head → sub → location → released base. Un-located
+    # spend lives under the "" key.
+    spent_by_head_sub_loc: dict[str, dict[str, dict[str, Decimal]]] = Field(default_factory=dict)
+    # head → location names that have a Movie Budget sheet (location blocks +
+    # location tabs). Drives the New-PR location picker.
+    head_locations: dict[str, list[str]] = Field(default_factory=dict)
+    # Registered artists under head Main Talent, grouped by sub-head.
+    artist_breakdown: ArtistBreakdownOut = Field(default_factory=ArtistBreakdownOut)
 
 
 # ── Phase 2: section / row CRUD payloads ─────────────────────────────────

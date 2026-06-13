@@ -242,6 +242,11 @@ export function DailySheetsTab({ days, projectId, scheduleId, onDayAdded, onDirt
         if (r._key !== key) return r;
         const patched = { ...r, [field]: value } as LocalRow;
         if (r.row_type !== "DATA") return patched;
+        // Typing a Call Sheets value detaches the row from the shoot day's
+        // auto-count so the typed number persists (the link toggle re-syncs).
+        if (field === "call_sheets" && patched.cs_linked_to_day) {
+          patched.cs_linked_to_day = false;
+        }
         if (patched.is_not_applicable) {
           patched.total_amount = 0;
           return patched;
@@ -588,7 +593,9 @@ export function DailySheetsTab({ days, projectId, scheduleId, onDayAdded, onDirt
       },
       {
         key: "call_sheets", header: "Call Sheets", type: "number", width: 100,
-        locked: (r) => cellsLocked || r.row_type !== "DATA" || r.is_not_applicable || r.cs_linked_to_day,
+        // Always typable (like nos / call_sheet_amount). Typing on a linked row
+        // unlinks just that row (see handleCellChange) so the value sticks.
+        locked: (r) => cellsLocked || r.row_type !== "DATA" || r.is_not_applicable,
         cellClass: (r) =>
           r.cs_linked_to_day
             ? "text-right font-mono tabular-nums text-blue-700 bg-blue-50/40"

@@ -17,7 +17,7 @@ import { AdvancePRDialog } from "@/app/pages/shared/AdvancePRDialog";
 import { ProjectWorkspaceHeader } from "@/app/components/shared/ProjectWorkspaceHeader";
 
 // Lowercase enum values match the backend Pydantic wire format (PRStatus.value).
-type PRStatus = "draft" | "in_approval" | "approved" | "paid" | "returned";
+type PRStatus = "draft" | "in_approval" | "approved" | "partially_paid" | "paid" | "returned";
 type PRType = "vendor_payment" | "advance" | "fund_release" | "ho_expense";
 
 interface PRListItem {
@@ -374,6 +374,7 @@ function PRStatusBadge({ status }: { status: PRStatus }) {
     draft:       { label: "Draft",       bg: "var(--muted)",                  fg: "var(--muted-foreground)" },
     in_approval: { label: "In Approval", bg: "var(--status-pending-bg)",      fg: "var(--status-pending-text)" },
     approved:    { label: "Approved",    bg: "var(--status-approved-bg)",     fg: "var(--status-approved-text)" },
+    partially_paid: { label: "Partially Paid", bg: "var(--status-pending-bg)", fg: "var(--status-pending-text)" },
     paid:        { label: "Paid",        bg: "var(--status-released-bg)",     fg: "var(--status-released-text)" },
     returned:    { label: "Returned",    bg: "var(--status-flagged-bg)",      fg: "var(--status-flagged-text)" },
   };

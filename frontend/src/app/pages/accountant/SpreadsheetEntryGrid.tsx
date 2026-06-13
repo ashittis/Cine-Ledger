@@ -34,6 +34,9 @@ interface Row {
   expense_group: string;
   head_of_expense: string;
   sub_head_of_expense: string;
+  // The Movie Budget location sheet this spend lands in (set only when the
+  // chosen head has location blocks). Null/"" for non-located heads.
+  location: string;
   particular_name: string;
   budget_line_id: string;
   vendor_name: string;
@@ -74,7 +77,7 @@ const blankRow = (defaultDate: string = ""): Row => ({
   _key: _seq++,
   _dirty: false,
   entry_date: defaultDate,
-  expense_group: "", head_of_expense: "", sub_head_of_expense: "", particular_name: "", budget_line_id: "",
+  expense_group: "", head_of_expense: "", sub_head_of_expense: "", location: "", particular_name: "", budget_line_id: "",
   vendor_name: "", description: "", budget_allocated: null, total_bill_amount: null, advance_paid: null,
   balance_amt_payable: null,
   amount_to_be_paid: null, pending_amount: null, cgst_rate: 0, sgst_rate: 0, igst_rate: 0, tds_rate: 0, bank_account_name: "",
@@ -147,6 +150,9 @@ export function SpreadsheetEntryGrid({
   const [selectedRowKeys, setSelectedRowKeys] = useState<Set<number>>(new Set());
   const [lines, setLines] = useState<BudgetLine[]>([]);
   const [extraCols, setExtraCols] = useState<ExtraColumnDef[]>([]);
+  // head_of_expense → location-sheet names (from Movie Budget location blocks).
+  // Drives the per-row Location picker so a spend lands in the right sheet.
+  const [headLocations, setHeadLocations] = useState<Record<string, string[]>>({});
   const [colDialogOpen, setColDialogOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   // Bill-copy nudge: entries created via Save all carry has_bill_copy=false.
@@ -169,6 +175,11 @@ export function SpreadsheetEntryGrid({
     api.get<{ extra_columns?: ExtraColumnDef[] }>(`/projects/${projectId}`)
       .then((p) => setExtraCols(p.extra_columns ?? []))
       .catch(() => setExtraCols([]));
+    // head → location names that have a Movie Budget sheet (location blocks +
+    // location tabs), computed server-side.
+    api.get<{ head_locations?: Record<string, string[]> }>(`/projects/${projectId}/movie-budget`)
+      .then((wb) => setHeadLocations(wb.head_locations ?? {}))
+      .catch(() => setHeadLocations({}));
   }, [projectId]);
 
   // Load existing entries the cashier can see and edit in-place. Two scoping
@@ -206,6 +217,7 @@ export function SpreadsheetEntryGrid({
           expense_group: getGroupForHead(remote.head_of_expense ?? ""),
           head_of_expense: remote.head_of_expense ?? "",
           sub_head_of_expense: remote.sub_head_of_expense ?? "",
+          location: remote.location ?? "",
           particular_name: remote.particular_name ?? "",
           budget_line_id: remote.budget_line_id ?? "",
           vendor_name: remote.vendor_name ?? "",
@@ -607,6 +619,27 @@ export function SpreadsheetEntryGrid({
         />
       ),
     },
+    // Location — only relevant when the chosen head has location sheets in the
+    // Movie Budget (Art / Action / Songs / any tab with location blocks). The
+    // spend then lands in that location's sheet; consolidated rollups still sum
+    // across locations.
+    { key: "location", header: "Location", type: "select", width: 150,
+      placeholder: "—",
+      options: (r) => headLocations[r.head_of_expense] ?? [],
+      renderEdit: (row, value, onChange) => {
+        const opts = headLocations[row.head_of_expense] ?? [];
+        return (
+          <TaxonomyDropdown
+            bare
+            value={typeof value === "string" ? value : ""}
+            options={opts}
+            onChange={(next) => onChange(next)}
+            placeholder={opts.length ? "Select location…" : "No location sheets"}
+            disabled={opts.length === 0}
+          />
+        );
+      },
+    },
     // Vendor column removed from the per-PR spreadsheet. On save, `vendor_name`
     // defaults to the Party/Particular name; the user edits the real vendor later
     // via the entry-detail drawer if a different one is wanted. The DB column
@@ -668,7 +701,7 @@ export function SpreadsheetEntryGrid({
     // Remarks — free text (production-house template column).
     { key: "remarks", header: "Remarks", type: "text", width: 200, placeholder: "Type…" },
     ...extraSheetCols,
-  ], [lines, extraSheetCols, renderDocCell, taxonomy, applyParticular, selectedRowKeys]);
+  ], [lines, extraSheetCols, renderDocCell, taxonomy, applyParticular, selectedRowKeys, headLocations]);
 
   // ── Realtime-merge plumbing ────────────────────────────────────────────
   // Tracks which fields the local user has edited per saved entry id, so an
@@ -701,6 +734,7 @@ export function SpreadsheetEntryGrid({
       category: r.head_of_expense,
       head_of_expense: r.head_of_expense,
       sub_head_of_expense: r.sub_head_of_expense,
+      location: r.location || null,
       particular_name: r.particular_name,
       budget_line_id: r.budget_line_id,
       description: r.description,
@@ -755,9 +789,9 @@ export function SpreadsheetEntryGrid({
       // the user typed first. The dropped budget_line_id is re-resolved (or a
       // new line created) for the new head+sub+party on Save (see resolvePayload).
       if (field === "expense_group") {
-        d.head_of_expense = ""; d.sub_head_of_expense = ""; d.budget_line_id = "";
+        d.head_of_expense = ""; d.sub_head_of_expense = ""; d.budget_line_id = ""; d.location = "";
       } else if (field === "head_of_expense") {
-        d.sub_head_of_expense = ""; d.budget_line_id = "";
+        d.sub_head_of_expense = ""; d.budget_line_id = ""; d.location = "";
         d.expense_group = getGroupForHead(String(value ?? ""));
       } else if (field === "sub_head_of_expense") {
         d.budget_line_id = "";
@@ -796,6 +830,7 @@ export function SpreadsheetEntryGrid({
           expense_group: getGroupForHead(remote.head_of_expense ?? ""),
           head_of_expense: remote.head_of_expense ?? "",
           sub_head_of_expense: remote.sub_head_of_expense ?? "",
+          location: remote.location ?? "",
           particular_name: remote.particular_name ?? "",
           budget_line_id: remote.budget_line_id ?? "",
           vendor_name: remote.vendor_name ?? "",
@@ -1191,7 +1226,7 @@ export function SpreadsheetEntryGrid({
         rows={rows}
         rowKey={(r) => r._key}
         onCellChange={onCellChange}
-        storageKey="expense-spreadsheet-v7"
+        storageKey="expense-spreadsheet-v8"
         rowsReorderable
         onRowsReorder={setRows}
       />

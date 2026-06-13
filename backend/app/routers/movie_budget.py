@@ -12,7 +12,7 @@ from app.dependencies.auth import require_roles
 from app.dependencies.access import assert_project_access
 from app.models.user import User, Role
 from app.models.audit_log import AuditLog
-from app.models.movie_budget import MovieBudgetSection, MovieBudgetRow
+from app.models.movie_budget import MovieBudgetSection, MovieBudgetRow, MovieBudgetSectionType
 from app.schemas.movie_budget import (
     MovieBudgetSectionOut, MovieBudgetTabOut, MovieBudgetWorkbookOut,
     BulkSaveRequest, SectionCreate, SectionUpdate,
@@ -20,7 +20,8 @@ from app.schemas.movie_budget import (
 )
 from app.services.movie_budget_service import (
     ensure_workbook_seeded, bulk_save_section,
-    create_custom_section, create_location_block, ensure_summary_rows,
+    create_custom_section, create_location_block, create_location_tab,
+    ensure_summary_rows,
     assert_section_deletable, assert_row_deletable,
     soft_delete_row, duplicate_row, reorder_rows, reorder_sections,
 )
@@ -132,15 +133,36 @@ async def get_workbook(
     await ensure_summary_rows(db, project_id, custom)
     await db.commit()
     sections = await _load_workbook(db, project_id)
-    by_head, by_head_sub = await spent_maps(db, project_id)
+    by_head, by_head_sub, by_head_sub_loc = await spent_maps(db, project_id)
     return MovieBudgetWorkbookOut(
         project_id=project_id,
         tabs=_group_into_tabs(sections, include_hidden=include_hidden),
         estimate_by_head=await estimate_by_head(db, project_id),
         spent_by_head=by_head,
         spent_by_head_sub=by_head_sub,
+        spent_by_head_sub_loc=by_head_sub_loc,
+        head_locations=_head_locations(sections),
         artist_breakdown=await artist_breakdown(db, project_id),
     )
+
+
+def _head_locations(sections: list[MovieBudgetSection]) -> dict[str, list[str]]:
+    """head_of_expense → sorted location names that have a Movie Budget sheet.
+
+    Location blocks contribute (taxonomy_head → its location); located DETAIL
+    tabs contribute (each distinct row head → the tab's location). Drives the
+    New-PR location picker."""
+    acc: dict[str, set[str]] = {}
+    for s in sections:
+        loc = (s.location or "").strip()
+        if not loc:
+            continue
+        if s.taxonomy_head:
+            acc.setdefault(s.taxonomy_head, set()).add(loc)
+        for r in s.rows:
+            if r.head_of_expense:
+                acc.setdefault(r.head_of_expense, set()).add(loc)
+    return {h: sorted(v) for h, v in acc.items()}
 
 
 @router.get(
@@ -225,6 +247,21 @@ async def create_section(
                 f"({body.taxonomy_head}) to tab '{body.tab_key}'"
             ),
         ))
+    elif body.kind == "location_tab":
+        if not body.tab_key:
+            raise HTTPException(
+                status_code=400, detail="tab_key (source tab) is required for a location tab",
+            )
+        section = await create_location_tab(
+            db, project_id, body.tab_key, body.display_name.strip(),
+        )
+        db.add(AuditLog(
+            entry_id=None, user_id=current_user.id,
+            action=(
+                f"Movie budget: added location tab '{section.tab_label}' "
+                f"cloned from '{body.tab_key}'"
+            ),
+        ))
     else:
         section = await create_custom_section(
             db, project_id, body.display_name.strip(), body.tab_key, body.start_from,
@@ -252,6 +289,13 @@ async def update_section(
     await assert_project_access(db, current_user, project_id)
     section = await _load_section_or_404(db, project_id, section_id)
     patch = body.model_dump(exclude_none=True)
+    # Renaming a single-head location block also renames its location (the
+    # block heading IS the location for spend matching).
+    if (
+        "display_name" in patch
+        and section.section_type == MovieBudgetSectionType.LOCATION_BLOCK
+    ):
+        patch["location"] = patch["display_name"]
     changed: list[str] = []
     for field, value in patch.items():
         if getattr(section, field, None) != value:
@@ -450,7 +494,7 @@ async def export_movie_budget_xlsx(
     workbook = MovieBudgetWorkbookOut(
         project_id=project_id, tabs=_group_into_tabs(sections),
     )
-    by_head, by_head_sub = await spent_maps(db, project_id)
+    by_head, by_head_sub, _by_head_sub_loc = await spent_maps(db, project_id)
     _apply_computed_cells(
         workbook, await estimate_by_head(db, project_id), by_head, by_head_sub,
     )
