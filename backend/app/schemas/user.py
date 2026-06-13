@@ -18,6 +18,7 @@ class UserUpdate(BaseModel):
     role: Role | None = None
     project_ids: list[str] | None = None
     is_active: bool | None = None
+    whatsapp_number: str | None = None
 
 
 class UserOut(UserBase):
@@ -26,6 +27,7 @@ class UserOut(UserBase):
     invite_status: InviteStatus = InviteStatus.ACCEPTED
     created_at: datetime
     project_ids: list[str] = []
+    whatsapp_number: str | None = None
 
     model_config = {"from_attributes": True}
 

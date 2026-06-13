@@ -2,7 +2,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from contextlib import asynccontextmanager
 
-from app.routers import auth, users, projects, entries, documents, notifications, inventory, sheets, budget, budget_templates, payment_batches, realtime, search, movie_budget, daily_budget, estimated_budget_templates, fund_ledger, payment_requisitions, total_movie_budget
+from app.routers import auth, users, projects, entries, documents, notifications, inventory, sheets, budget, budget_templates, payment_batches, realtime, search, movie_budget, daily_budget, estimated_budget_templates, fund_ledger, payment_requisitions, total_movie_budget, whatsapp
 from app.scheduler import start_scheduler, stop_scheduler
 from app.services.template_loader import upsert_seeded_templates
 from app.services.estimated_budget_template_service import upsert_system_templates
@@ -73,6 +73,7 @@ app.include_router(estimated_budget_templates.router, prefix=PREFIX)
 app.include_router(fund_ledger.router, prefix=PREFIX)
 app.include_router(payment_requisitions.router, prefix=PREFIX)
 app.include_router(total_movie_budget.router, prefix=PREFIX)
+app.include_router(whatsapp.router, prefix=PREFIX)
 
 
 @app.get("/health")

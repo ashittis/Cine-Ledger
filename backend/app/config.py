@@ -35,6 +35,18 @@ class Settings(BaseSettings):
     # (e.g. "https://app.example.com,https://staging.example.com").
     CORS_EXTRA_ORIGINS: str = ""
 
+    # WhatsApp Business Cloud API (Meta)
+    WHATSAPP_ACCESS_TOKEN: str = ""
+    WHATSAPP_PHONE_NUMBER_ID: str = ""
+    WHATSAPP_VERIFY_TOKEN: str = ""
+    WHATSAPP_APP_SECRET: str = ""
+    WHATSAPP_API_VERSION: str = "v19.0"
+
+    # OpenAI — used by the producer query bot
+    OPENAI_API_KEY: str = ""
+    OPENAI_MODEL: str = "gpt-4o"
+    OPENAI_TEMPERATURE: float = 0.0
+
     class Config:
         env_file = ".env"
         env_file_encoding = "utf-8"
