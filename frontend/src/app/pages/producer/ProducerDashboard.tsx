@@ -14,7 +14,8 @@ import { Calendar } from "@/app/components/ui/calendar";
 import { Popover, PopoverContent, PopoverTrigger } from "@/app/components/ui/popover";
 import { chartTokens } from "@/app/components/shared/ChartTheme";
 import {
-  BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, Cell,
+  PieChart, Pie, BarChart, Bar, XAxis, YAxis, Tooltip, Legend,
+  ResponsiveContainer, CartesianGrid, Cell,
 } from "recharts";
 import {
   Calendar as CalendarIcon, ChevronUp, ChevronDown, ArrowUpDown, ChevronRight,
@@ -216,7 +217,7 @@ export function ProducerDashboard() {
           <div className="h-4 bg-secondary rounded w-40" />
           <div className="h-6 bg-secondary rounded w-72" />
         </div>
-        <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           {[0, 1].map((i) => (
             <div key={i} className="bg-card border border-border rounded-xl p-5 space-y-4">
               <div className="h-4 bg-secondary rounded w-2/3" />
@@ -229,7 +230,7 @@ export function ProducerDashboard() {
             </div>
           ))}
         </div>
-        <div className="grid grid-cols-2 xl:grid-cols-4 gap-3">
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
           {[0, 1, 2, 3].map((i) => (
             <div key={i} className="bg-card border border-border rounded-lg p-4 space-y-3">
               <div className="h-3 bg-secondary rounded w-2/3" />
@@ -243,7 +244,7 @@ export function ProducerDashboard() {
   }
 
   return (
-    <div className="p-6 space-y-5 h-full overflow-y-auto">
+    <div className="p-4 sm:p-6 space-y-5 h-full overflow-y-auto">
       {/* Header */}
       <div>
         <HelloBar />
@@ -274,7 +275,7 @@ export function ProducerDashboard() {
             No projects yet — ask your admin to create one.
           </div>
         ) : (
-          <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             {sortedProjects.map((p, idx) => {
               const pct = Number(p.budget_total) > 0
                 ? Math.min((Number(p.total_spent) / Number(p.budget_total)) * 100, 100)
@@ -545,7 +546,7 @@ export function ProducerDashboard() {
       })()}
 
       {/* ── Portfolio KPI strip ── */}
-      <div className="grid grid-cols-2 xl:grid-cols-4 gap-3">
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
         {[
           {
             label: "Portfolio Budget",
@@ -696,7 +697,7 @@ export function ProducerDashboard() {
             {statusTotal} entries
           </span>
         </div>
-        <div className="grid grid-cols-5">
+        <div className="grid grid-cols-2 sm:grid-cols-5">
           {STATUS_ORDER.map((status, i) => {
             const row = entryStats.by_status.find((s) => s.status === status);
             const count = row?.count ?? 0;
@@ -813,7 +814,7 @@ export function ProducerDashboard() {
       </div>
 
       {/* Charts */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <div className="bg-card border border-border rounded-lg overflow-hidden">
           <div className="px-4 h-10 border-b border-border flex items-center">
             <h2 className="text-[12px] font-semibold tracking-[-0.01em] text-foreground">
@@ -822,37 +823,34 @@ export function ProducerDashboard() {
           </div>
           <div className="p-4">
             {categoryChartData.length > 0 ? (
-              <ResponsiveContainer width="100%" height={240}>
-                <BarChart data={categoryChartData} layout="vertical" margin={{ left: 8, right: 24, top: 4, bottom: 4 }}>
-                  <CartesianGrid {...chartTokens.grid} horizontal={false} />
-                  <XAxis
-                    type="number"
-                    tick={chartTokens.axisTick}
-                    tickFormatter={(v) => `₹${(v / 100000).toFixed(0)}L`}
-                    axisLine={false}
-                    tickLine={false}
-                  />
-                  <YAxis
-                    type="category"
-                    dataKey="name"
-                    tick={{ ...chartTokens.axisTick, fontFamily: "var(--font-sans)" }}
-                    width={130}
-                    axisLine={false}
-                    tickLine={false}
-                  />
+              <ResponsiveContainer width="100%" height={260}>
+                <PieChart margin={{ top: 4, bottom: 4 }}>
+                  <Pie
+                    data={categoryChartData}
+                    dataKey="amount"
+                    nameKey="name"
+                    cx="50%"
+                    cy="45%"
+                    outerRadius={90}
+                    label={({ percent }) => `${(percent * 100).toFixed(0)}%`}
+                    labelLine={false}
+                  >
+                    {categoryChartData.map((_, i) => (
+                      <Cell key={i} fill={PROJECT_HUES[i % PROJECT_HUES.length].full} />
+                    ))}
+                  </Pie>
                   <Tooltip
                     formatter={(v: number) => formatINR(v)}
                     contentStyle={chartTokens.tooltip.contentStyle}
                     labelStyle={chartTokens.tooltip.labelStyle}
                     itemStyle={chartTokens.tooltip.itemStyle}
-                    cursor={chartTokens.tooltip.cursor}
                   />
-                  <Bar dataKey="amount" radius={[0, 4, 4, 0]}>
-                    {categoryChartData.map((_, i) => (
-                      <Cell key={i} fill={PROJECT_HUES[i % PROJECT_HUES.length].full} />
-                    ))}
-                  </Bar>
-                </BarChart>
+                  <Legend
+                    iconSize={10}
+                    iconType="circle"
+                    wrapperStyle={{ fontSize: 11, paddingTop: 8 }}
+                  />
+                </PieChart>
               </ResponsiveContainer>
             ) : (
               <div className="flex items-center justify-center h-48 text-muted-foreground text-[12px]">

@@ -46,7 +46,7 @@ from app.schemas.payment_requisition import (
     PaymentRequisitionCreate, PaymentRequisitionUpdate, PaymentRequisitionOut,
     PaymentRequisitionListItem, PRApprovalStepOut, PRLineItemOut, PRLineItemDoc,
     PRLineItemsRequest, PRReturnRequest, PRMarkPaidRequest, PRApproveRequest,
-    PRRecallRequest, PRRaiseRequest, PRReleaseRequest,
+    PRRecallRequest, PRRaiseRequest, PRReleaseRequest, ProducerNoteRequest,
 )
 from app.services import pr_chain
 from app.services.realtime_bus import RealtimeBus
@@ -195,6 +195,7 @@ def _pr_to_out(pr: PaymentRequisition) -> PaymentRequisitionOut:
         release_date=pr.release_date,
         title=pr.title,
         note=pr.note,
+        producer_note=pr.producer_note,
         raised_at=pr.raised_at,
         approved_at=pr.approved_at,
         paid_at=pr.paid_at,
@@ -1096,6 +1097,24 @@ async def mark_paid(
     except Exception as _wa_err:
         print(f"[WhatsApp] mark-paid notify task creation failed: {_wa_err}")
 
+    return _pr_to_out(full)
+
+
+@router.post("/payment-requisitions/{pr_id}/producer-note", response_model=PaymentRequisitionOut)
+async def set_producer_note(
+    pr_id: str, body: ProducerNoteRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_roles(Role.PRODUCER, Role.ADMIN)),
+):
+    """Producer leaves a note on a PR visible to the Accounts team.
+    Does not change the PR status or approval chain."""
+    pr = await _load_pr_full(db, pr_id)
+    if not pr:
+        raise HTTPException(status_code=404, detail="PR not found")
+    await assert_project_access(db, current_user, pr.project_id)
+    pr.producer_note = body.message
+    await db.commit()
+    full = await _load_pr_full(db, pr.id)
     return _pr_to_out(full)
 
 

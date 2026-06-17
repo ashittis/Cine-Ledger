@@ -82,10 +82,11 @@ function buildModel(
       to: `/${roleSeg}`, label: "All Projects", icon: ChevronLeft, end: true,
     };
 
-    // Chain reviewer roles (producer / EP / audit) review PRs project-by-project
+    // Chain reviewer roles (EP / audit) review PRs project-by-project
     // — inside a project they only get the PR Inbox. CEO + Financial Controller
     // get the full accountant-style surface below, but view-only (see isViewer).
-    const CHAIN_SEGS = new Set(["producer", "ep", "audit"]);
+    // Producer uses the top-level /producer/pr-inbox flow (movie selector) instead.
+    const CHAIN_SEGS = new Set(["ep", "audit"]);
     if (CHAIN_SEGS.has(roleSeg)) {
       return {
         backLink,
@@ -189,8 +190,9 @@ function buildModel(
     // each project (see the in-project model above). No cross-project inbox.
     case "producer":
       items = [
-        { to: "/producer", label: "Dashboard", icon: LayoutDashboard, end: true },
         { to: "/producer/budget-breakdown", label: "Budget Breakdown", icon: Layers },
+        { to: "/producer/pr-inbox", label: "PR Inbox", icon: Inbox },
+        { to: "/producer", label: "Dashboard", icon: LayoutDashboard, end: true },
       ];
       break;
     case "executive_producer":
@@ -228,7 +230,12 @@ function buildModel(
  * label triggers the badge too. */
 const PR_INBOX_LABELS = new Set(["PR Inbox", "PR Approvals"]);
 
-export function Sidebar() {
+interface SidebarProps {
+  open?: boolean;
+  onClose?: () => void;
+}
+
+export function Sidebar({ open = false, onClose }: SidebarProps) {
   const { user } = useAuth();
   const pathname = usePathname();
   const model = buildModel(pathname, user?.role);
@@ -260,7 +267,17 @@ export function Sidebar() {
   const homeHref = user?.role ? HOME_BY_ROLE[user.role] ?? "/" : "/";
 
   return (
-    <aside className="w-[220px] flex-shrink-0 bg-sidebar border-r border-sidebar-border flex flex-col h-full">
+    <aside className={cn(
+      "w-[220px] flex-shrink-0 bg-sidebar border-r border-sidebar-border flex flex-col h-full",
+      "fixed inset-y-0 left-0 z-40 md:relative md:z-auto",
+      open ? "flex" : "hidden md:flex",
+    )}
+    onClick={(e) => {
+      // Close on nav-link clicks on mobile
+      const target = e.target as HTMLElement;
+      if (target.closest("a") && onClose) onClose();
+    }}
+    >
       {/* Brand — pure wordmark, no badge */}
       <Link
         href={homeHref}

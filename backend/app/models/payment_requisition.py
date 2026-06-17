@@ -125,6 +125,7 @@ class PaymentRequisition(Base):
 
     title: Mapped[str] = mapped_column(String(300), default="", nullable=False)
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    producer_note: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     raised_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     approved_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)

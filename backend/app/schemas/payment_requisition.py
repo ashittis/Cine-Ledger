@@ -163,6 +163,18 @@ class PRApproveRequest(BaseModel):
     note: str | None = None
 
 
+class ProducerNoteRequest(BaseModel):
+    """Body for POST /payment-requisitions/{id}/producer-note."""
+    message: str
+
+    @field_validator("message")
+    @classmethod
+    def _not_blank(cls, v: str) -> str:
+        if not v or not v.strip():
+            raise ValueError("message must not be blank")
+        return v.strip()
+
+
 class PRRaiseRequest(BaseModel):
     """Body for POST /payment-requisitions/{id}/raise.
 
@@ -240,6 +252,7 @@ class PaymentRequisitionOut(BaseModel):
     release_date: date | None = None
     title: str
     note: str | None = None
+    producer_note: str | None = None
     raised_at: datetime | None = None
     approved_at: datetime | None = None
     paid_at: datetime | None = None

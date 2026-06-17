@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { ChevronLeft, CheckCircle2, RotateCcw, CircleDollarSign, Send, Download } from "lucide-react";
+import { ChevronLeft, CheckCircle2, RotateCcw, CircleDollarSign, Send, Download, MessageSquare } from "lucide-react";
 import { api } from "@/app/lib/api";
 import { useAuth } from "@/app/context/AuthContext";
 import { useProjectStream } from "@/app/hooks/useProjectStream";
@@ -86,6 +86,7 @@ interface PRDetailData {
   release_date: string | null;
   title: string;
   note: string | null;
+  producer_note: string | null;
   raised_at: string | null;
   approved_at: string | null;
   paid_at: string | null;
@@ -305,6 +306,15 @@ export function PRDetail({ prId, backHref, backLabel = "Back" }: Props) {
                   )}
                   {pr.note && (
                     <p className="mt-1 text-[12px] text-muted-foreground">{pr.note}</p>
+                  )}
+                  {pr.producer_note && (
+                    <div className="mt-2 flex items-start gap-1.5 bg-amber-50 border border-amber-200 rounded-md px-3 py-2">
+                      <MessageSquare size={12} strokeWidth={1.5} className="text-amber-600 mt-0.5 flex-shrink-0" />
+                      <div>
+                        <p className="text-[10px] font-semibold uppercase tracking-wide text-amber-600 mb-0.5">Producer&apos;s Note</p>
+                        <p className="text-[12px] text-amber-900 italic">{pr.producer_note}</p>
+                      </div>
+                    </div>
                   )}
                 </div>
 

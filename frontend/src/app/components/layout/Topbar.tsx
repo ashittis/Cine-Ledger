@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useRouter, usePathname, useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { Bell, Search, ChevronRight, KeyRound, LogOut, Sun, Moon } from "lucide-react";
+import { Bell, Search, ChevronRight, KeyRound, LogOut, Sun, Moon, Menu } from "lucide-react";
 import { toast } from "sonner";
 import { useTheme } from "next-themes";
 import { useAuth } from "@/app/context/AuthContext";
@@ -40,6 +40,7 @@ const SEGMENT_LABELS: Record<string, string> = {
   entries: "Entry",
   sheet: "PR Sheet",
   inbox: "PR Inbox",
+  "pr-inbox": "PR Inbox",
 };
 
 // URL first-segments that ARE real role landing routes. Anything else as a
@@ -82,7 +83,11 @@ function buildCrumbs(pathname: string, role: Role | undefined): Crumb[] {
   return crumbs;
 }
 
-export function Topbar() {
+interface TopbarProps {
+  onToggleSidebar?: () => void;
+}
+
+export function Topbar({ onToggleSidebar }: TopbarProps) {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -135,9 +140,21 @@ export function Topbar() {
 
   return (
     <>
-      <header className="h-12 px-5 border-b border-border bg-background flex items-center flex-shrink-0">
+      <header className="h-12 px-3 sm:px-5 border-b border-border bg-background flex items-center gap-2 flex-shrink-0">
+        {/* Mobile hamburger */}
+        {onToggleSidebar && (
+          <button
+            type="button"
+            onClick={onToggleSidebar}
+            className="md:hidden h-7 w-7 rounded-md hover:bg-secondary text-muted-foreground hover:text-foreground transition-colors flex items-center justify-center flex-shrink-0"
+            aria-label="Toggle menu"
+          >
+            <Menu size={16} strokeWidth={1.5} />
+          </button>
+        )}
+
         {/* Breadcrumb */}
-        <nav className="flex items-center gap-1.5 min-w-0" aria-label="Breadcrumb">
+        <nav className="flex items-center gap-1.5 min-w-0 flex-1" aria-label="Breadcrumb">
           {crumbs.map((c, i) => {
             const isLast = i === crumbs.length - 1;
             // Only the first crumb links to a real route — buildCrumbs rewrites
@@ -178,7 +195,7 @@ export function Topbar() {
         </nav>
 
         {/* Right zone */}
-        <div className="ml-auto flex items-center gap-1">
+        <div className="flex items-center gap-1">
           {/* Global search — opens dialog */}
           <button
             type="button"
