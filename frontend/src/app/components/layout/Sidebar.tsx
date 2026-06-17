@@ -190,6 +190,7 @@ function buildModel(
     case "producer":
       items = [
         { to: "/producer", label: "Dashboard", icon: LayoutDashboard, end: true },
+        { to: "/producer/budget-breakdown", label: "Budget Breakdown", icon: Layers },
       ];
       break;
     case "executive_producer":
@@ -284,7 +285,7 @@ export function Sidebar() {
         {model.groups.map((group, gi) => (
           <div key={group.label || `g-${gi}`} className={gi === 0 && !group.label ? "" : "mt-3"}>
             {group.label && (
-              <p className="text-[10px] uppercase tracking-[0.08em] text-muted-foreground/70 px-2 mb-1 select-none">
+              <p className="text-[10px] uppercase tracking-[0.08em] text-emerald-600 font-semibold px-2 mb-1 select-none">
                 {group.label}
               </p>
             )}
@@ -329,7 +330,7 @@ function SidebarLink({
           className="absolute left-0 top-1.5 bottom-1.5 w-[2px] rounded-r bg-primary"
         />
       )}
-      <item.icon size={14} strokeWidth={1.5} className="flex-shrink-0" />
+      <item.icon size={14} strokeWidth={1.5} className={cn("flex-shrink-0", !muted && "text-primary")} />
       <span className="truncate flex-1">{item.label}</span>
       {item.badge !== undefined && item.badge > 0 && (
         <span

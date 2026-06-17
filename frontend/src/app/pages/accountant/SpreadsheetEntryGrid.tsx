@@ -1159,11 +1159,11 @@ export function SpreadsheetEntryGrid({
           {canEditCols && (
             <Button variant="outline" size="sm" className="h-9 gap-1.5 text-sm"
               onClick={() => setColDialogOpen(true)}>
-              <Columns3 size={15} /> Columns
+              <Columns3 size={15} className="text-emerald-600" /> Columns
             </Button>
           )}
           <Button variant="outline" size="sm" className="h-9 gap-1.5 text-sm" onClick={addRows}>
-            <Plus size={15} /> Add rows
+            <Plus size={15} className="text-emerald-600" /> Add rows
           </Button>
           {selectedRowKeys.size > 0 && (
             <Button variant="destructive" size="sm" className="h-9 gap-1.5 text-sm"

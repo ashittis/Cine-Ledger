@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { toast } from "sonner";
-import { api } from "@/app/lib/api";
+import { api, ApiError } from "@/app/lib/api";
 import {
   Dialog,
   DialogContent,
@@ -13,28 +13,48 @@ import {
 import { Button } from "@/app/components/ui/button";
 import { Input } from "@/app/components/ui/input";
 import { Label } from "@/app/components/ui/label";
+import { cn } from "@/app/components/ui/utils";
 
-interface ChangePasswordDialogProps {
+interface Props {
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }
 
-export function ChangePasswordDialog({ open, onOpenChange }: ChangePasswordDialogProps) {
+interface Errors {
+  current?: string;
+  next?: string;
+  confirm?: string;
+}
+
+export function ChangePasswordDialog({ open, onOpenChange }: Props) {
   const [form, setForm] = useState({ current: "", next: "", confirm: "" });
+  const [errors, setErrors] = useState<Errors>({});
   const [loading, setLoading] = useState(false);
 
-  const reset = () => setForm({ current: "", next: "", confirm: "" });
+  const reset = () => {
+    setForm({ current: "", next: "", confirm: "" });
+    setErrors({});
+  };
+
+  const set = (field: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement>) => {
+    setForm((f) => ({ ...f, [field]: e.target.value }));
+    setErrors((er) => ({ ...er, [field]: undefined }));
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (form.next !== form.confirm) {
-      toast.error("New passwords don't match");
+    const errs: Errors = {};
+
+    if (form.next.length < 8)
+      errs.next = "Password must be at least 8 characters.";
+    if (form.next !== form.confirm)
+      errs.confirm = "Passwords don't match.";
+
+    if (Object.keys(errs).length) {
+      setErrors(errs);
       return;
     }
-    if (form.next.length < 8) {
-      toast.error("Password must be at least 8 characters");
-      return;
-    }
+
     setLoading(true);
     try {
       await api.post("/auth/change-password", {
@@ -45,53 +65,69 @@ export function ChangePasswordDialog({ open, onOpenChange }: ChangePasswordDialo
       onOpenChange(false);
       reset();
     } catch (err) {
-      const message = err instanceof Error ? err.message : "Failed to change password";
-      toast.error(message);
+      const message = err instanceof ApiError ? err.message : "Failed to change password";
+      // "Current password is incorrect" → show inline on that field
+      if (message.toLowerCase().includes("current") || message.toLowerCase().includes("incorrect")) {
+        setErrors({ current: "Incorrect password. Please try again." });
+      } else {
+        setErrors({ current: message });
+      }
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(o) => {
-        onOpenChange(o);
-        if (!o) reset();
-      }}
-    >
+    <Dialog open={open} onOpenChange={(o) => { onOpenChange(o); if (!o) reset(); }}>
       <DialogContent>
         <DialogHeader>
           <DialogTitle>Change Password</DialogTitle>
         </DialogHeader>
         <form onSubmit={handleSubmit} className="space-y-3">
+
           <div className="space-y-1.5">
-            <Label>Current Password</Label>
+            <Label className="text-[12px]">Current Password</Label>
             <Input
               type="password"
               value={form.current}
-              onChange={(e) => setForm((f) => ({ ...f, current: e.target.value }))}
+              onChange={set("current")}
               required
+              className={cn(errors.current && "border-red-400 focus-visible:ring-red-400")}
             />
+            {errors.current && (
+              <p className="text-[11px] text-red-500">{errors.current}</p>
+            )}
           </div>
+
           <div className="space-y-1.5">
-            <Label>New Password</Label>
+            <Label className="text-[12px]">New Password</Label>
             <Input
               type="password"
               value={form.next}
-              onChange={(e) => setForm((f) => ({ ...f, next: e.target.value }))}
+              onChange={set("next")}
               required
+              placeholder="Min. 8 characters"
+              className={cn(errors.next && "border-red-400 focus-visible:ring-red-400")}
             />
+            {errors.next && (
+              <p className="text-[11px] text-red-500">{errors.next}</p>
+            )}
           </div>
+
           <div className="space-y-1.5">
-            <Label>Confirm New Password</Label>
+            <Label className="text-[12px]">Confirm New Password</Label>
             <Input
               type="password"
               value={form.confirm}
-              onChange={(e) => setForm((f) => ({ ...f, confirm: e.target.value }))}
+              onChange={set("confirm")}
               required
+              className={cn(errors.confirm && "border-red-400 focus-visible:ring-red-400")}
             />
+            {errors.confirm && (
+              <p className="text-[11px] text-red-500">{errors.confirm}</p>
+            )}
           </div>
+
           <DialogFooter className="pt-1">
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
               Cancel

@@ -1,3 +1,5 @@
+import secrets
+from datetime import datetime, timedelta
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import HTMLResponse
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -5,10 +7,12 @@ from sqlalchemy import select
 from app.dependencies.db import get_db
 from app.dependencies.auth import get_current_user
 from app.models.user import User, InviteStatus
-from app.schemas.user import LoginRequest, TokenResponse, UserOut, ChangePasswordRequest
+from app.schemas.user import LoginRequest, TokenResponse, UserOut, ChangePasswordRequest, ForgotPasswordRequest, ResetPasswordRequest
 from app.services.auth_service import (
     authenticate_user, create_access_token, get_user_project_ids, hash_password, verify_password
 )
+from app.services.email_service import send_password_reset_email
+from app.config import settings
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -97,6 +101,35 @@ def _response_page(message: str, success: bool = True) -> str:
 <p class="msg">{message}</p>
 </div></body></html>
 """
+
+
+@router.post("/forgot-password")
+async def forgot_password(body: ForgotPasswordRequest, db: AsyncSession = Depends(get_db)):
+    result = await db.execute(select(User).where(User.email == body.email, User.deleted_at.is_(None)))
+    user = result.scalar_one_or_none()
+    if user and user.is_active:
+        token = secrets.token_urlsafe(32)
+        user.reset_token = token
+        user.reset_token_expires = datetime.utcnow() + timedelta(hours=1)
+        await db.commit()
+        frontend = (settings.FRONTEND_URL or "http://localhost:3000").rstrip("/")
+        reset_link = f"{frontend}/reset-password?token={token}"
+        send_password_reset_email(user.email, user.name, reset_link)
+    # Always return 200 to avoid leaking whether the email exists
+    return {"message": "If that email is registered, a reset link has been sent."}
+
+
+@router.post("/reset-password")
+async def reset_password(body: ResetPasswordRequest, db: AsyncSession = Depends(get_db)):
+    result = await db.execute(select(User).where(User.reset_token == body.token))
+    user = result.scalar_one_or_none()
+    if not user or not user.reset_token_expires or user.reset_token_expires < datetime.utcnow():
+        raise HTTPException(status_code=400, detail="This reset link is invalid or has expired.")
+    user.password_hash = hash_password(body.new_password)
+    user.reset_token = None
+    user.reset_token_expires = None
+    await db.commit()
+    return {"message": "Password reset successfully. You can now sign in."}
 
 
 @router.post("/change-password")

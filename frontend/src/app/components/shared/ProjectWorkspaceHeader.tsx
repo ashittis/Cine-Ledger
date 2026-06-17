@@ -53,7 +53,7 @@ export function ProjectWorkspaceHeader({ projectId, backHref, actions }: Props) 
         <span className="text-border-strong">·</span>
         <div className="min-w-0">
           <div className="flex items-baseline gap-2">
-            <span className="text-[18px] font-semibold tracking-[-0.02em] text-foreground truncate">
+            <span className="text-[18px] font-semibold tracking-[-0.02em] text-primary truncate">
               {project?.name ?? "…"}
             </span>
             <span className="text-[12px] text-muted-foreground font-mono tabular-nums">
@@ -71,7 +71,7 @@ export function ProjectWorkspaceHeader({ projectId, backHref, actions }: Props) 
       <div className="flex items-center gap-5">
         <div className="hidden md:flex items-center gap-5">
           <div>
-            <p className="text-[10px] uppercase tracking-[0.04em] text-muted-foreground font-medium">
+            <p className="text-[10px] uppercase tracking-[0.04em] text-emerald-600 font-semibold">
               Entries
             </p>
             <p className="text-[13px] font-mono tabular-nums font-medium text-foreground">
@@ -79,14 +79,14 @@ export function ProjectWorkspaceHeader({ projectId, backHref, actions }: Props) 
             </p>
           </div>
           <div>
-            <p className="text-[10px] uppercase tracking-[0.04em] text-muted-foreground font-medium">
+            <p className="text-[10px] uppercase tracking-[0.04em] text-emerald-600 font-semibold">
               Spent
             </p>
             <AmountDisplay amount={spent} size="md" className={`font-medium ${TONE_TEXT[tone]}`} />
           </div>
           {budget > 0 && (
             <div>
-              <p className="text-[10px] uppercase tracking-[0.04em] text-muted-foreground font-medium">
+              <p className="text-[10px] uppercase tracking-[0.04em] text-emerald-600 font-semibold">
                 Budget
               </p>
               <AmountDisplay amount={budget} size="md" muted className="font-medium" />

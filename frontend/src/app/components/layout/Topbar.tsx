@@ -3,8 +3,9 @@
 import { useEffect, useMemo, useState } from "react";
 import { useRouter, usePathname, useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { Bell, Search, ChevronRight, KeyRound, LogOut } from "lucide-react";
+import { Bell, Search, ChevronRight, KeyRound, LogOut, Sun, Moon } from "lucide-react";
 import { toast } from "sonner";
+import { useTheme } from "next-themes";
 import { useAuth } from "@/app/context/AuthContext";
 import { useNotifications } from "@/app/hooks/useNotifications";
 import { ROLE_LABELS, ROLE_HOME, type Role } from "@/app/lib/constants";
@@ -86,6 +87,7 @@ export function Topbar() {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const { user, logout } = useAuth();
+  const { theme, setTheme } = useTheme();
   const { unreadCount } = useNotifications();
   const [panelOpen, setPanelOpen] = useState(false);
   const [pwOpen, setPwOpen] = useState(false);
@@ -189,6 +191,15 @@ export function Topbar() {
             <kbd className="ml-3 text-[10px] font-mono px-1 h-4 rounded bg-secondary text-muted-foreground border border-border flex items-center">
               ⌘F
             </kbd>
+          </button>
+
+          {/* Dark mode toggle */}
+          <button
+            onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
+            className="h-7 w-7 rounded-md hover:bg-secondary text-muted-foreground hover:text-foreground transition-colors flex items-center justify-center"
+            aria-label="Toggle dark mode"
+          >
+            {theme === "dark" ? <Sun size={14} strokeWidth={1.5} /> : <Moon size={14} strokeWidth={1.5} />}
           </button>
 
           {/* Notifications */}

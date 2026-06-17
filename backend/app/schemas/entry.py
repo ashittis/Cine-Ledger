@@ -248,6 +248,7 @@ class EntryOut(BaseModel):
     updated_at: datetime
     payment_batch_id: str | None = None
     payment_req_no: int | None = None
+    released_amount: Decimal = Decimal(0)
     is_advance_breakdown: bool = False
     advance_pr_id: str | None = None
     extra: dict = {}

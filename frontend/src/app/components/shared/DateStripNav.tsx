@@ -75,14 +75,14 @@ export function DateStripNav({ projectId, selectedDate, onSelectDate, refreshKey
         className={cn(
           "relative flex flex-col items-center justify-center px-3 h-9 min-w-[96px] rounded-md border transition-colors whitespace-nowrap",
           active
-            ? "border-foreground bg-foreground text-background"
+            ? "border-primary bg-primary text-primary-foreground"
             : "border-border bg-card hover:bg-secondary text-foreground",
         )}
         title={`${weekday} ${dateLabel}${count > 0 ? ` · ${count} entr${count === 1 ? "y" : "ies"}` : ""}${isToday ? " (Today)" : ""}`}
       >
         <span className={cn(
           "text-[10px] uppercase tracking-wide leading-none",
-          active ? "text-background/70" : "text-muted-foreground",
+          active ? "text-primary-foreground/70" : "text-muted-foreground",
         )}>
           {isToday ? "Today" : weekday}
         </span>
@@ -92,7 +92,7 @@ export function DateStripNav({ projectId, selectedDate, onSelectDate, refreshKey
             aria-hidden
             className={cn(
               "absolute top-1 right-1.5 h-1.5 w-1.5 rounded-full",
-              active ? "bg-background" : "bg-primary",
+              active ? "bg-primary-foreground" : "bg-primary",
             )}
             title={`${count} entr${count === 1 ? "y" : "ies"}`}
           />
@@ -108,7 +108,7 @@ export function DateStripNav({ projectId, selectedDate, onSelectDate, refreshKey
         className="h-9 w-7 rounded-md border border-border bg-card hover:bg-secondary flex items-center justify-center transition-colors"
         title="Previous day"
       >
-        <ChevronLeft size={14} strokeWidth={1.5} className="text-muted-foreground" />
+        <ChevronLeft size={14} strokeWidth={1.5} className="text-primary" />
       </button>
 
       <Chip date={prev} />
@@ -121,7 +121,7 @@ export function DateStripNav({ projectId, selectedDate, onSelectDate, refreshKey
         className="h-9 w-7 rounded-md border border-border bg-card hover:bg-secondary flex items-center justify-center transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
         title="Next day"
       >
-        <ChevronRight size={14} strokeWidth={1.5} className="text-muted-foreground" />
+        <ChevronRight size={14} strokeWidth={1.5} className="text-primary" />
       </button>
 
       <Popover open={calendarOpen} onOpenChange={setCalendarOpen}>
@@ -131,7 +131,7 @@ export function DateStripNav({ projectId, selectedDate, onSelectDate, refreshKey
             title="Pick a date"
             aria-label="Pick a date"
           >
-            <CalendarIcon size={13} strokeWidth={1.5} className="text-muted-foreground" />
+            <CalendarIcon size={13} strokeWidth={1.5} className="text-primary" />
           </button>
         </PopoverTrigger>
         <PopoverContent align="start" sideOffset={6} className="w-auto p-0">

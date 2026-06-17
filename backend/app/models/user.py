@@ -51,6 +51,8 @@ class User(Base):
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     invite_status: Mapped[InviteStatus] = mapped_column(Enum(InviteStatus), default=InviteStatus.PENDING, nullable=False)
     invite_token: Mapped[str | None] = mapped_column(String(100), nullable=True, unique=True, index=True)
+    reset_token: Mapped[str | None] = mapped_column(String(100), nullable=True, unique=True, index=True)
+    reset_token_expires: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, default=None)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
     # Soft-delete: users are deactivated/retired, never physically removed (preserves authorship of entries/audit).

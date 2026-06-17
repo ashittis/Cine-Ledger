@@ -158,6 +158,76 @@ def send_invite_email(
         return False
 
 
+def send_password_reset_email(to_email: str, name: str, reset_link: str) -> bool:
+    if not settings.MAIL_USERNAME or not settings.MAIL_PASSWORD:
+        print(f"Password reset email skipped (no SMTP config) — reset link for {to_email}: {reset_link}")
+        return False
+
+    subject = "Reset your Cine Ledger password"
+    body = f"""
+<html>
+<body style="margin:0;padding:0;background:#f6f8fa;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif">
+<table width="100%" cellpadding="0" cellspacing="0" style="background:#f6f8fa;padding:40px 0">
+  <tr><td align="center">
+    <table width="480" cellpadding="0" cellspacing="0" style="background:#ffffff;border:1px solid #d0d7de;border-radius:6px;overflow:hidden">
+      <tr>
+        <td style="padding:24px 32px;border-bottom:1px solid #d0d7de;text-align:center">
+          <span style="font-size:18px;font-weight:700;color:#0052CC">&#9724; Cine Ledger</span>
+        </td>
+      </tr>
+      <tr>
+        <td style="padding:32px">
+          <p style="margin:0 0 8px;font-size:16px;font-weight:600;color:#1f2328">Reset your password</p>
+          <p style="margin:0 0 24px;font-size:14px;color:#656d76">
+            Hi <strong>{name}</strong>, we received a request to reset your Cine Ledger password.
+            Click the button below to choose a new password. This link expires in <strong>1 hour</strong>.
+          </p>
+          <table cellpadding="0" cellspacing="0" style="margin-bottom:24px">
+            <tr>
+              <td style="background:#2563EB;border-radius:6px">
+                <a href="{reset_link}"
+                  style="display:inline-block;padding:10px 24px;font-size:14px;font-weight:600;color:#ffffff;text-decoration:none;border-radius:6px">
+                  Reset password &rarr;
+                </a>
+              </td>
+            </tr>
+          </table>
+          <p style="margin:0 0 16px;font-size:13px;color:#656d76">
+            Or copy this link into your browser:
+          </p>
+          <p style="margin:0 0 24px;font-size:12px;color:#0052CC;word-break:break-all">{reset_link}</p>
+          <hr style="border:none;border-top:1px solid #d0d7de;margin:0 0 20px">
+          <p style="margin:0;font-size:12px;color:#656d76">
+            If you didn&rsquo;t request a password reset, you can safely ignore this email.
+            Your password will not change.
+          </p>
+        </td>
+      </tr>
+      <tr>
+        <td style="padding:16px 32px;border-top:1px solid #d0d7de;background:#f6f8fa;text-align:center">
+          <p style="margin:0;font-size:11px;color:#8c959f">Cine Ledger &middot; Production Finance Operating System</p>
+        </td>
+      </tr>
+    </table>
+  </td></tr>
+</table>
+</body></html>
+"""
+    try:
+        with _smtp_connection() as server:
+            msg = MIMEMultipart()
+            msg["From"] = f"{settings.MAIL_FROM_NAME} <{settings.MAIL_FROM}>"
+            msg["To"] = to_email
+            msg["Subject"] = subject
+            msg.attach(MIMEText(body, "html"))
+            server.sendmail(settings.MAIL_FROM, to_email, msg.as_string())
+            print(f"Password reset email sent to {to_email}")
+            return True
+    except Exception as e:
+        print(f"Password reset email failed to {to_email}: {e}")
+        return False
+
+
 def send_daily_excel_email(
     to_emails: list[str],
     project_id: str,

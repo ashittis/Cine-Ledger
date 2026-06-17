@@ -116,7 +116,7 @@ export function PRInbox({ projectId, title, description }: Props) {
         <div className="flex items-start justify-between gap-4 flex-wrap">
           <div className="min-w-0 flex-1">
             <h1 className="text-xl font-semibold tracking-tight text-foreground flex items-center gap-2">
-              <Inbox size={18} className="text-muted-foreground" />
+              <Inbox size={18} className="text-primary" />
               {inferredTitle}
             </h1>
             <p className="mt-1 text-[12.5px] text-muted-foreground">{inferredDesc}</p>

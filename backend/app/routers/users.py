@@ -57,10 +57,38 @@ async def invite_user(
     current: User = Depends(admin_only),
 ):
     existing = await db.execute(
-        select(User).where(User.email == body.email).where(User.deleted_at.is_(None))
+        select(User).where(User.email == body.email)
     )
-    if existing.scalar_one_or_none():
-        raise HTTPException(status_code=400, detail="Email already registered")
+    existing_user = existing.scalar_one_or_none()
+    if existing_user:
+        if existing_user.deleted_at is None:
+            raise HTTPException(status_code=400, detail="Email already registered")
+        # Reuse the soft-deleted row: resurrect it with new credentials
+        temp_password = secrets.token_urlsafe(12)
+        invite_token = secrets.token_urlsafe(24)
+        existing_user.name = body.name
+        existing_user.role = body.role
+        existing_user.password_hash = hash_password(temp_password)
+        existing_user.invite_status = InviteStatus.PENDING
+        existing_user.invite_token = invite_token
+        existing_user.deleted_at = None
+        existing_user.is_active = True
+        await db.execute(delete(ProjectAssignment).where(ProjectAssignment.user_id == existing_user.id))
+        for pid in body.project_ids:
+            db.add(ProjectAssignment(user_id=existing_user.id, project_id=pid))
+        await db.commit()
+        await db.refresh(existing_user)
+        accept_url = f"{settings.BACKEND_URL}/api/v1/auth/accept-invite?token={invite_token}"
+        decline_url = f"{settings.BACKEND_URL}/api/v1/auth/decline-invite?token={invite_token}"
+        send_invite_email(
+            to_email=body.email,
+            name=body.name,
+            role_label=ROLE_LABELS.get(body.role, body.role),
+            temp_password=temp_password,
+            accept_url=accept_url,
+            decline_url=decline_url,
+        )
+        return await _user_to_out(db, existing_user)
 
     temp_password = secrets.token_urlsafe(12)
     invite_token = secrets.token_urlsafe(24)
