@@ -84,14 +84,13 @@ export function ProducerProjectPRList({ projectId }: Props) {
   const load = useCallback(() => {
     setLoading(true);
     Promise.all([
-      api.get<Project>(`/projects/${projectId}`),
-      api.get<PRItem[]>(`/payment-requisitions/inbox/me?project_id=${encodeURIComponent(projectId)}`),
+      api.get<Project>(`/projects/${projectId}`).catch(() => null),
+      api.get<PRItem[]>(`/payment-requisitions/inbox/me?project_id=${encodeURIComponent(projectId)}`).catch(() => []),
     ])
       .then(([proj, items]) => {
-        setProject(proj);
+        if (proj) setProject(proj);
         setPrs(Array.isArray(items) ? items : []);
       })
-      .catch(() => {})
       .finally(() => setLoading(false));
   }, [projectId]);
 

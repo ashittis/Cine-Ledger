@@ -281,6 +281,7 @@ class PaymentRequisitionListItem(BaseModel):
     (which doesn't carry a viewer perspective).
     """
     id: str
+    project_id: str
     pr_no: int
     pr_type: PRType
     status: PRStatus

@@ -41,6 +41,7 @@ const SEGMENT_LABELS: Record<string, string> = {
   sheet: "PR Sheet",
   inbox: "PR Inbox",
   "pr-inbox": "PR Inbox",
+  dashboard: "Dashboard",
 };
 
 // URL first-segments that ARE real role landing routes. Anything else as a

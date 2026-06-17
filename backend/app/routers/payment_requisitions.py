@@ -1335,6 +1335,7 @@ async def my_inbox(
     return [
         PaymentRequisitionListItem(
             id=pr.id,
+            project_id=pr.project_id,
             pr_no=pr.pr_no,
             pr_type=pr.pr_type,
             status=pr.status,

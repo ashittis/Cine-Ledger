@@ -192,7 +192,7 @@ function buildModel(
       items = [
         { to: "/producer/budget-breakdown", label: "Budget Breakdown", icon: Layers },
         { to: "/producer/pr-inbox", label: "PR Inbox", icon: Inbox },
-        { to: "/producer", label: "Dashboard", icon: LayoutDashboard, end: true },
+        { to: "/producer/dashboard", label: "Dashboard", icon: LayoutDashboard },
       ];
       break;
     case "executive_producer":
@@ -230,12 +230,7 @@ function buildModel(
  * label triggers the badge too. */
 const PR_INBOX_LABELS = new Set(["PR Inbox", "PR Approvals"]);
 
-interface SidebarProps {
-  open?: boolean;
-  onClose?: () => void;
-}
-
-export function Sidebar({ open = false, onClose }: SidebarProps) {
+export function Sidebar() {
   const { user } = useAuth();
   const pathname = usePathname();
   const model = buildModel(pathname, user?.role);
@@ -267,17 +262,7 @@ export function Sidebar({ open = false, onClose }: SidebarProps) {
   const homeHref = user?.role ? HOME_BY_ROLE[user.role] ?? "/" : "/";
 
   return (
-    <aside className={cn(
-      "w-[220px] flex-shrink-0 bg-sidebar border-r border-sidebar-border flex flex-col h-full",
-      "fixed inset-y-0 left-0 z-40 md:relative md:z-auto",
-      open ? "flex" : "hidden md:flex",
-    )}
-    onClick={(e) => {
-      // Close on nav-link clicks on mobile
-      const target = e.target as HTMLElement;
-      if (target.closest("a") && onClose) onClose();
-    }}
-    >
+    <aside className="w-[220px] flex-shrink-0 bg-sidebar border-r border-sidebar-border flex flex-col h-full">
       {/* Brand — pure wordmark, no badge */}
       <Link
         href={homeHref}

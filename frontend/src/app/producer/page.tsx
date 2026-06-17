@@ -1,10 +1,5 @@
-import { ProtectedRoute } from "@/app/ProtectedRoute";
-import { ProducerDashboard } from "@/app/pages/producer/ProducerDashboard";
+import { redirect } from "next/navigation";
 
 export default function ProducerPage() {
-  return (
-    <ProtectedRoute allowedRoles={["producer"]}>
-      <ProducerDashboard />
-    </ProtectedRoute>
-  );
+  redirect("/producer/budget-breakdown");
 }

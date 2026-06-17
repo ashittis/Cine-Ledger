@@ -1,10 +1,16 @@
+import { use } from "react";
 import { ProtectedRoute } from "@/app/ProtectedRoute";
-import { BudgetBreakdown } from "@/app/pages/shared/BudgetBreakdown";
+import { ProducerProjectBudgetLanding } from "@/app/pages/producer/ProducerProjectBudgetLanding";
 
-export default function ProducerBudgetBreakdownProjectPage() {
+interface Props {
+  params: Promise<{ projectId: string }>;
+}
+
+export default function ProducerBudgetBreakdownProjectPage({ params }: Props) {
+  const { projectId } = use(params);
   return (
     <ProtectedRoute allowedRoles={["producer"]}>
-      <BudgetBreakdown />
+      <ProducerProjectBudgetLanding projectId={projectId} />
     </ProtectedRoute>
   );
 }

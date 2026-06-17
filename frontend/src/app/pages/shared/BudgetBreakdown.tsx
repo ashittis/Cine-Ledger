@@ -109,7 +109,7 @@ export function BudgetBreakdown() {
     : user?.role === "producer" ? "/producer"
     : "/accountant";
 
-  const backHref = isProducer ? "/producer/budget-breakdown" : roleBase;
+  const backHref = isProducer ? `/producer/budget-breakdown/${projectId}` : roleBase;
   const taxonomy = useProjectTaxonomy(projectId);
 
   const [summary, setSummary] = useState<Summary | null>(null);

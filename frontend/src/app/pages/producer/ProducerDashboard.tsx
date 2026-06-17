@@ -24,7 +24,6 @@ import {
 } from "lucide-react";
 import { cn } from "@/app/components/ui/utils";
 import { ShootBurnDashboardCard } from "@/app/components/shared/daily-budget/ShootBurnDashboardCard";
-import { HelloBar } from "@/app/components/shared/HelloBar";
 
 const STATUS_ORDER = ["pending", "under_review", "approved", "flagged", "payment_released"] as const;
 const STATUS_LABEL: Record<string, string> = {
@@ -245,11 +244,6 @@ export function ProducerDashboard() {
 
   return (
     <div className="p-4 sm:p-6 space-y-5 h-full overflow-y-auto">
-      {/* Header */}
-      <div>
-        <HelloBar />
-      </div>
-
       {/* ── PRODUCTIONS GRID (hero — first section) ── */}
       <div>
         <div className="flex items-center justify-between mb-3">
